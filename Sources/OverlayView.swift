@@ -226,7 +226,7 @@ struct LyricStage: View {
         let band = size.height * Layout.bandHeight
         Group {
             // Nothing is drawn without lyrics, and most styles draw nothing before the first word or in a long gap.
-            if let lyrics, let line = lyrics.line(at: position, alwaysDrawn: style.drawsWholeSong || style.keepsCardBetweenLines) {
+            if let lyrics, let line = lyrics.line(at: position, alwaysDrawn: style.drawsWholeSong || style.keepsCardBetweenLines || style == .aeroplane) {
                 styleView(style, StyleContext(line: line, lyrics: lyrics, position: position, clock: clock, canvas: size,
                                               band: band, settings: settings, scale: style.scale(with: settings),
                                               trackTitle: trackTitle, trackArtist: trackArtist, artworkPalette: artworkPalette))
@@ -249,34 +249,50 @@ struct LyricOverlayView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let showFullscreenBackdrop = (presence.locked && settings.albumBackdrop) || settings.ambientFullscreen
+            let pausedPlayback = !monitor.isPlaying || presence.idle || (presence.locked && presence.lockScreenHidden)
             ZStack {
-                if settings.albumBackdrop && presence.locked, let backdrop = artwork.rawBackdrop ?? artwork.blurredBackdrop {
-                    AlbumBackdropView(image: backdrop, track: artwork.backdropTrack,
+                if showFullscreenBackdrop, let backdrop = artwork.rawBackdrop ?? artwork.blurredBackdrop {
+                    AlbumBackdropView(image: backdrop,
+                                      blurredImage: artwork.blurredBackdrop,
+                                      track: artwork.backdropTrack,
                                       palette: artwork.palette,
                                       clockStyle: settings.clockStyle,
                                       opacity: settings.backdropOpacity,
                                       blurRadius: settings.backdropBlur,
                                       reduceMotion: settings.reduceMotion,
-                                      isPaused: presence.idle || (presence.locked && presence.lockScreenHidden))
+                                      isPaused: pausedPlayback,
+                                      isPlaying: monitor.isPlaying,
+                                      showClock: presence.locked)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
                 }
-                // Redrawing every frame is only needed while lyrics are moving and can be seen; otherwise the overlay costs nothing.
-                let animate = !(engine.lyrics == nil || !monitor.isPlaying || isYielding || presence.idle || (presence.locked && presence.lockScreenHidden))
+                // Redrawing every frame is only needed while lyrics or active playback visuals can be seen; otherwise the overlay costs nothing.
+                let activePlayback = monitor.isPlaying && !isYielding && !presence.idle && !(presence.locked && presence.lockScreenHidden)
+                let hasPlaybackVisual = monitor.track != nil && (settings.extraTrackBadge || settings.extraProgressBar || (presence.locked && settings.albumBackdrop) || settings.ambientFullscreen)
+                let animate = activePlayback && (engine.lyrics != nil || hasPlaybackVisual)
                 let adaptiveShadow = settings.extraAdaptiveContrast ? min(0.85, max(0.32, artwork.backdropLuminance * 0.95)) : 0.32
                 TimelineView(.animation(paused: !animate)) { timeline in
                     let position = engine.position(at: timeline.date)
                     let clock = timeline.date.timeIntervalSinceReferenceDate
+                    let cadence = SupersonicSpeed.cadenceProfile(in: engine.lyrics, at: position)
+                    let phaseTime = engine.lyrics != nil
+                        ? SupersonicSpeed.integratedPhaseTime(in: engine.lyrics, at: position)
+                        : clock * SupersonicSpeed.minSpeedMultiplier
                     ZStack {
-                        if settings.extraAdaptiveContrast && presence.locked && artwork.backdropLuminance > 0.58 {
+                        if settings.extraAdaptiveContrast && showFullscreenBackdrop && artwork.backdropLuminance > 0.58 {
                             Color.black.opacity(min(0.28, (artwork.backdropLuminance - 0.55) * 0.65))
                                 .frame(width: geometry.size.width, height: geometry.size.height)
                                 .allowsHitTesting(false)
                         }
                         if settings.supersonicEffect && monitor.isPlaying && !settings.reduceMotion && !presence.batterySaverActive {
-                            SupersonicLinesView(intensity: SupersonicSpeed.intensity(in: engine.lyrics, at: position),
-                                                clock: clock)
-                                .frame(width: geometry.size.width, height: geometry.size.height)
+                            SupersonicLinesView(
+                                cadence: cadence,
+                                phaseTime: phaseTime,
+                                isPlaying: monitor.isPlaying,
+                                originYRatio: showFullscreenBackdrop ? 0.38 : 0.42
+                            )
+                            .frame(width: geometry.size.width, height: geometry.size.height)
                         }
                         LyricStage(style: settings.style, lyrics: engine.lyrics, position: position,
                                    clock: clock, size: geometry.size, settings: settings,
@@ -307,10 +323,15 @@ struct LyricOverlayView: View {
                                 if settings.extraTrackBadge {
                                     TrackBadgeView(
                                         artwork: artwork.rawBackdrop ?? artwork.blurredBackdrop,
+                                        blurredArtwork: artwork.blurredBackdrop,
+                                        palette: artwork.palette,
                                         track: track,
                                         showProgress: settings.extraProgressBar,
                                         position: position,
-                                        duration: track.duration
+                                        duration: track.duration,
+                                        isPlaying: monitor.isPlaying,
+                                        reduceMotion: settings.reduceMotion,
+                                        clock: clock
                                     )
                                 } else {
                                     ProgressBarView(position: position, duration: track.duration)
@@ -337,7 +358,7 @@ struct LyricOverlayView: View {
         }
         .ignoresSafeArea()
         // Fades away quickly when music stops, hidden via bottom-right lock-screen button, or fullscreen app active.
-        .opacity(presence.idle || (presence.locked && presence.lockScreenHidden) || (!presence.locked && settings.extraHideInFullscreen && presence.hiddenForFullscreen) ? 0 : 1)
+        .opacity(presence.idle || (presence.locked && presence.lockScreenHidden) || (!presence.locked && !settings.ambientFullscreen && settings.extraHideInFullscreen && presence.hiddenForFullscreen) ? 0 : 1)
         .animation(.easeInOut(duration: 0.30), value: presence.idle)
         .animation(.easeInOut(duration: 0.25), value: presence.lockScreenHidden)
         .animation(.easeInOut(duration: 0.25), value: presence.hiddenForFullscreen)

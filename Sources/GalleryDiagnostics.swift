@@ -10,10 +10,10 @@ import SwiftUI
 /// `-lyricStyle Branches`). Tiles are drawn by SwiftUI itself and are exact.
 extension Diagnostics {
     static let galleryViews = [
-        "discover", "library", "lockscreen", "typography", "connections", "settings",
+        "discover", "library", "lockscreen", "typography", "connections", "youtube-guide", "settings",
         "whatsnew", "onboarding", "onboarding-player", "onboarding-style", "onboarding-done",
         // Legacy aliases retained for scripts & self-checks
-        "none", "size", "font", "clock", "aesthetics", "spotify", "music", "about", "shelf"
+        "none", "size", "font", "clock", "aesthetics", "spotify", "music", "youtube", "youtubeguide", "setup", "about", "shelf"
     ]
     static let gallerySize = CGSize(width: 1200, height: 760)
     /// Tall enough to show more catalog rows when rendering `shelf`.
@@ -40,7 +40,8 @@ extension Diagnostics {
             "library": .library,
             "lockscreen": .lockScreen, "clock": .lockScreen,
             "typography": .typography, "font": .typography, "aesthetics": .typography,
-            "connections": .connections, "spotify": .connections, "music": .connections,
+            "connections": .connections, "spotify": .connections, "music": .connections, "youtube": .connections,
+            "youtube-guide": .youtubeGuide, "youtubeguide": .youtubeGuide, "setup": .youtubeGuide,
             "settings": .settings, "about": .settings
         ]
         model.route = routes[view] ?? .discover

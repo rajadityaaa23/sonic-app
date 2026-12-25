@@ -11,7 +11,12 @@ struct PlayerIcon: View {
     let size: CGFloat
 
     var body: some View {
-        if let icon = Self.icons[player] {
+        if player.isBrowser {
+            Image(systemName: "play.rectangle.fill")
+                .font(.system(size: size * 0.72, weight: .medium))
+                .foregroundStyle(Color(red: 1.0, green: 0.25, blue: 0.25))
+                .frame(width: size, height: size)
+        } else if let icon = Self.icons[player] {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
         } else {
             Image(systemName: "music.note").font(.system(size: size * 0.6, weight: .medium)).foregroundStyle(.white.opacity(0.7))
@@ -52,7 +57,7 @@ struct PlayerDock: View {
         static let pillRadius = button / 2 + pillPadding
         static let cardRadius: CGFloat = 26
         static let rowSpacing: CGFloat = 4
-        static let rowWidth = button * 2 + rowSpacing
+        static let rowWidth = button * CGFloat(order.count) + rowSpacing * CGFloat(order.count - 1)
     }
 
     /// The one curve for every part of the move: shell, corners, icons, labels and panel.
@@ -60,7 +65,7 @@ struct PlayerDock: View {
     /// The panel arrives a beat after the shell starts growing, so the icons' move reads first.
     private static let contentDelay = 0.1
 
-    private static let order: [Player] = [.music, .spotify]
+    private static let order: [Player] = [.music, .spotify, .youtube]
 
     @ObservedObject var model: GalleryModel
     @ObservedObject var link: PlayerLink

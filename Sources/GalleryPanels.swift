@@ -40,7 +40,7 @@ struct GalleryPanel: View {
         case .clock: ClockPanel(settings: model.settings, hover: model.hover)
         case .lockScreen: LockScreenPanel(settings: model.settings)
         case .aesthetics: AestheticsPanel(settings: model.settings, hover: model.hover)
-        case .spotify, .music: EmptyView() // drawn by PlayerDock
+        case .spotify, .music, .youtube: EmptyView() // drawn by PlayerDock
         case .settings: SettingsPanel(model: model, loginItem: model.loginItem, updater: model.updater)
         case .about: AboutPanel(model: model)
         }
@@ -148,10 +148,13 @@ struct LockScreenPanel: View {
                           isOn: $settings.showWhenUnlocked)
             SettingSwitch(title: "Stop the screen sleeping", detail: "Only while a song is playing.",
                           isOn: $settings.keepScreenAwake)
-            SettingSwitch(title: "Album Cover Backdrop", detail: "Full-bleed album art with adjustable visibility, blur, and clock on the lock screen.",
+            SettingSwitch(title: "Album Cover Backdrop", detail: "Full-bleed water-animated album art with adjustable visibility, blur, and clock on the lock screen.",
                           isOn: $settings.albumBackdrop)
+            SettingSwitch(title: "Ambient Fullscreen", detail: "Keep the full-bleed water album backdrop active when unlocked too.",
+                          isOn: $settings.ambientFullscreen)
             SettingSwitch(title: "Supersonic speed lines", detail: "Airflow streaks appear automatically during fast lyrics.",
                           isOn: $settings.supersonicEffect)
+            let backdropControlsActive = settings.albumBackdrop || settings.ambientFullscreen
             VStack(alignment: .leading, spacing: 10) {
                 sliderRow(title: "Cover visibility",
                           valueLabel: "\(Int((settings.backdropOpacity * 100).rounded()))%",
@@ -162,8 +165,8 @@ struct LockScreenPanel: View {
                           value: $settings.backdropBlur,
                           range: AppSettings.backdropBlurRange)
             }
-            .opacity(settings.albumBackdrop ? 1 : 0.4)
-            .disabled(!settings.albumBackdrop)
+            .opacity(backdropControlsActive ? 1 : 0.4)
+            .disabled(!backdropControlsActive)
             PanelRule()
             VStack(alignment: .leading, spacing: 10) {
                 Text("Displays").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.55))

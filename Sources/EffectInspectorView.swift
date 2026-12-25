@@ -230,6 +230,23 @@ struct EffectInspectorView: View {
                     .tint(StudioPalette.amber)
             }
 
+            // Ambient Fullscreen & Supersonic quick toggles
+            HStack(spacing: 8) {
+                Button { settings.ambientFullscreen.toggle() } label: {
+                    Label(settings.ambientFullscreen ? "Ambient On" : "Ambient Off",
+                          systemImage: settings.ambientFullscreen ? "rectangle.inset.filled" : "rectangle.dashed")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+
+                Button { settings.supersonicEffect.toggle() } label: {
+                    Label(settings.supersonicEffect ? "Particles On" : "Particles Off",
+                          systemImage: "sparkles")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+            }
+
             // Step previous / next
             HStack(spacing: 8) {
                 Button { model.step(-1) } label: {

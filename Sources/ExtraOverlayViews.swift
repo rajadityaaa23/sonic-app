@@ -1,63 +1,98 @@
 import SwiftUI
 
-/// Compact translucent pill displaying mini album art, song title, and artist on the overlay.
+/// Compact translucent Now-Playing card displaying water-animated album art, song title, and artist on the overlay.
 struct TrackBadgeView: View {
     let artwork: NSImage?
+    var blurredArtwork: NSImage? = nil
+    var palette: [NSColor]? = nil
     let track: Track
     let showProgress: Bool
     let position: Double
     let duration: Double
+    var isPlaying: Bool = true
+    var reduceMotion: Bool = false
+    var clock: Double? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 10) {
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
                 Group {
                     if let artwork {
-                        Image(nsImage: artwork)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
+                        WaterAlbumArtView(
+                            image: artwork,
+                            blurredImage: blurredArtwork,
+                            palette: palette,
+                            isPlaying: isPlaying,
+                            reduceMotion: reduceMotion,
+                            cornerRadius: 11,
+                            overrideClock: clock
+                        )
                     } else {
                         ZStack {
                             Color.white.opacity(0.12)
                             Image(systemName: "music.note")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.8))
                         }
                     }
                 }
-                .frame(width: 34, height: 34)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
                 )
+                .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isPlaying ? "NOW PLAYING" : "PAUSED")
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(1.1)
+                        .foregroundStyle(.white.opacity(0.55))
                     Text(track.title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.97))
                         .lineLimit(1)
                     Text(track.artist)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.72))
                         .lineLimit(1)
+                    if showProgress && duration > 0 {
+                        ProgressBarView(position: position, duration: duration)
+                            .padding(.top, 3)
+                    }
                 }
-                .frame(maxWidth: 210, alignment: .leading)
-            }
-
-            if showProgress && duration > 0 {
-                ProgressBarView(position: position, duration: duration)
+                .frame(width: 214, alignment: .leading)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(.ultraThinMaterial.opacity(0.72), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .background(Color.black.opacity(0.26), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background {
+            ZStack {
+                if let artwork {
+                    WaterAlbumArtView(
+                        image: artwork,
+                        blurredImage: blurredArtwork ?? artwork,
+                        palette: palette,
+                        isPlaying: isPlaying,
+                        reduceMotion: reduceMotion,
+                        cornerRadius: 16,
+                        overrideClock: clock
+                    )
+                    .blur(radius: 10, opaque: true)
+                    .opacity(0.42)
+                }
+                cardShape.fill(.ultraThinMaterial.opacity(0.62))
+                cardShape.fill(Color.black.opacity(0.30))
+            }
+            .clipShape(cardShape)
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.85)
+            cardShape
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9)
         )
-        .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
+        .shadow(color: .black.opacity(0.38), radius: 18, y: 7)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -94,7 +129,7 @@ struct ProgressBarView: View {
                 .font(.system(size: 9.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.55))
         }
-        .frame(width: 244)
+        .frame(maxWidth: 214)
     }
 }
 

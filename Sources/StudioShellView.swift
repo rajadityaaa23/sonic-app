@@ -66,6 +66,7 @@ struct StudioShellView: View {
                 railButton(.lockScreen)
                 railButton(.typography)
                 railButton(.connections)
+                railButton(.youtubeGuide)
                 railButton(.extraFeatures)
             }
             .padding(.horizontal, 10)
@@ -275,6 +276,8 @@ struct StudioShellView: View {
             TypographyStudioView(settings: settings)
         case .connections:
             ConnectionsStudioView(model: model, settings: settings)
+        case .youtubeGuide:
+            YouTubeGuideView(model: model)
         case .extraFeatures:
             ExtraFeaturesView(settings: settings, engine: model.engine, monitor: model.monitor,
                               sleepTimer: model.sleepTimer, powerMonitor: model.powerMonitor,
@@ -310,6 +313,7 @@ private struct PlayerStatusChip: View {
     var body: some View {
         let spotifyHealth = link.health(of: .spotify, source: monitor.player, isPlaying: monitor.isPlaying)
         let musicHealth = link.health(of: .music, source: monitor.player, isPlaying: monitor.isPlaying)
+        let youtubeHealth = link.health(of: .youtube, source: monitor.player, isPlaying: monitor.isPlaying)
         let trackTitle = monitor.track?.title
 
         Button(action: onTap) {
@@ -319,6 +323,9 @@ private struct PlayerStatusChip: View {
                         .padding(1.5)
                         .background(StudioPalette.rail, in: Circle())
                     StatusDot(health: spotifyHealth)
+                        .padding(1.5)
+                        .background(StudioPalette.rail, in: Circle())
+                    StatusDot(health: youtubeHealth)
                         .padding(1.5)
                         .background(StudioPalette.rail, in: Circle())
                 }

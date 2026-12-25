@@ -19,11 +19,362 @@ final class PlayerProbe {
     private static let fieldSeparator = "\u{1F}"
     private var compiled: [String: NSAppleScript] = [:]
     private var lastErrors: [String: String] = [:]
+    private(set) var chromeJSDisabled = false
+    private var lastYouTubeArtworkURL: URL?
+
+    private static let allowedArtworkHosts: Set<String> = [
+        "i.ytimg.com",
+        "lh3.googleusercontent.com",
+        "yt3.ggpht.com",
+    ]
 
     /// The playing player's state, or failing that a paused one's.
     func sample() -> Sample? {
-        let samples = players.filter { isRunning($0.bundleID) }.compactMap(sample)
+        var samples = players.filter { isRunning($0.bundleID) }.compactMap(sample)
+        if isRunning(Player.youtube.bundleID), let yt = sampleChromeYouTube() {
+            samples.append(yt)
+        } else if !isRunning(Player.youtube.bundleID) {
+            chromeJSDisabled = false
+            lastYouTubeArtworkURL = nil
+        }
         return samples.first(where: \.isPlaying) ?? samples.first
+    }
+
+    /// Reads the active or first YouTube / YouTube Music tab in Google Chrome via AppleScript.
+    /// No browser extension required. For live `<video>` timestamps, Chrome requires the one-time toggle:
+    /// View › Developer › Allow JavaScript from Apple Events.
+    private func sampleChromeYouTube() -> Sample? {
+        let js = #"""
+        (() => {
+          const p = location.pathname || "";
+          if (p.startsWith("/shorts/")) return "";
+          if (location.hostname === "www.youtube.com" && !p.startsWith("/watch")) return "";
+          if (document.querySelector(".ad-showing, .ad-interrupting")) return "";
+          const vids = Array.from(document.querySelectorAll("video"));
+          const v = vids.find(x => !x.paused && x.readyState >= 1) || vids[0];
+          if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return "";
+          const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+          const h1 = document.querySelector("h1.ytd-watch-metadata yt-formatted-string, h1.title yt-formatted-string");
+          const rawTitle = (meta && meta.title) || (h1 && h1.textContent) || document.title.replace(/\s*-\s*YouTube(\s+Music)?$/i, "");
+          const artist = (meta && meta.artist) || "";
+          const chEl = document.querySelector("#owner #channel-name a, ytd-channel-name a, ytmusic-player-bar .byline a");
+          const channel = chEl ? chEl.textContent : "";
+          let art = "";
+          if (meta && Array.isArray(meta.artwork) && meta.artwork.length) {
+            const best = meta.artwork.slice().sort((a, b) => {
+              const area = i => { const m = String(i.sizes || "").match(/(\d+)x(\d+)/); return m ? (+m[1]) * (+m[2]) : 0; };
+              return area(b) - area(a);
+            })[0];
+            if (best && best.src && best.src.startsWith("https://")) art = best.src;
+          }
+          if (!art) {
+            const vid = new URLSearchParams(location.search).get("v");
+            if (vid) art = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+          }
+          const sep = "\u001f";
+          return [
+            location.hostname,
+            String(rawTitle || "").trim(),
+            String(artist || "").trim(),
+            String(channel || "").trim(),
+            Math.round(v.duration * 1000),
+            Math.round(Math.max(0, v.currentTime) * 1000),
+            (!v.paused && !v.ended) ? "true" : "false",
+            art
+          ].join(sep);
+        })()
+        """#
+        let escapedJS = js
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: " ")
+        let script = """
+            if application "Google Chrome" is not running then return ""
+            with timeout of 2 seconds
+                tell application "Google Chrome"
+                    if (count of windows) is 0 then return ""
+                    set targetTab to missing value
+                    set activeT to active tab of front window
+                    set activeURL to URL of activeT
+                    if activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" then
+                        set targetTab to activeT
+                    else
+                        repeat with w in windows
+                            repeat with t in tabs of w
+                                set u to URL of t
+                                if u contains "music.youtube.com" or u contains "youtube.com/watch" then
+                                    set targetTab to t
+                                    exit repeat
+                                end if
+                            end repeat
+                            if targetTab is not missing value then exit repeat
+                        end repeat
+                    end if
+                    if targetTab is missing value then return ""
+                    return execute targetTab javascript "\(escapedJS)"
+                end tell
+            end timeout
+            """
+        let before = Date()
+        let reply = run("sample-ChromeYouTube", script)?.stringValue ?? ""
+        let after = Date()
+        if let err = lastErrors["sample-ChromeYouTube"] {
+            chromeJSDisabled = err.hasPrefix("12:") || err.localizedCaseInsensitiveContains("JavaScript through AppleScript is turned off")
+        } else {
+            chromeJSDisabled = false
+        }
+        let sampledAt = before.addingTimeInterval(after.timeIntervalSince(before) / 2)
+        guard let parsed = Self.parseChromeReply(reply, sampledAt: sampledAt) else { return nil }
+        lastYouTubeArtworkURL = parsed.artworkURL
+        return parsed.sample
+    }
+
+    static func validatedYouTubeArtworkURL(_ raw: String?) -> URL? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let url = URL(string: raw),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              allowedArtworkHosts.contains(host) else {
+            return nil
+        }
+        return url
+    }
+
+    static func parseChromeReply(_ reply: String, sampledAt: Date) -> (sample: Sample, artworkURL: URL?)? {
+        let fields = reply.components(separatedBy: fieldSeparator)
+        guard fields.count == 8,
+              let durationMS = Double(fields[4]), durationMS > 0,
+              let positionMS = Double(fields[5]), positionMS >= 0 else {
+            return nil
+        }
+        let cleaned = YouTubeMetadata.clean(rawTitle: fields[1], artist: fields[2], channel: fields[3], site: fields[0])
+        guard !cleaned.title.isEmpty else { return nil }
+        let sample = Sample(
+            player: Player.youtube.rawValue,
+            track: Track(title: cleaned.title, artist: cleaned.artist, duration: durationMS / 1000),
+            position: min(positionMS, durationMS) / 1000,
+            isPlaying: fields[6] == "true",
+            sampledAt: sampledAt
+        )
+        return (sample, validatedYouTubeArtworkURL(fields[7]))
+    }
+
+    /// Checks whether Google Chrome allows JavaScript execution via AppleScript without scanning video DOM.
+    /// Returns `false` when Chrome has no open windows (cannot be verified without a tab) or JS is disabled.
+    static func checkChromeJSEnabled() -> Bool {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: Player.youtube.bundleID).isEmpty else {
+            return false
+        }
+        let script = NSAppleScript(source: """
+            tell application "Google Chrome"
+                if (count of windows) is 0 then return "no-window"
+                return execute active tab of front window javascript "1"
+            end tell
+            """)
+        var error: NSDictionary?
+        let result = script?.executeAndReturnError(&error).stringValue
+        guard error == nil else { return false }
+        return result != "no-window"
+    }
+
+    /// Runs a detailed diagnostic probe for YouTube / YouTube Music in Google Chrome.
+    /// Safe to call from a background queue; never modifies Chrome state or activates it.
+    static func inspectChromeForYouTube() -> YouTubeProbeSnapshot {
+        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Player.youtube.bundleID) != nil
+        guard installed else {
+            return YouTubeProbeSnapshot(installed: false, running: false, automation: .unknown)
+        }
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: Player.youtube.bundleID).isEmpty
+        guard running else {
+            return YouTubeProbeSnapshot(installed: true, running: false, automation: .unknown)
+        }
+
+        let automation: PlayerAccess
+        if let desc = NSAppleEventDescriptor(bundleIdentifier: Player.youtube.bundleID).aeDesc {
+            switch AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, false) {
+            case noErr: automation = .allowed
+            case -1743: automation = .denied
+            case -1744: automation = .notAsked
+            default: automation = .unknown
+            }
+        } else {
+            automation = .unknown
+        }
+
+        guard automation == .allowed else {
+            return YouTubeProbeSnapshot(
+                installed: true,
+                running: true,
+                automation: automation,
+                checkedAt: Date()
+            )
+        }
+
+        // First locate window count and any YouTube / YouTube Music tab without running JS yet.
+        let tabScript = NSAppleScript(source: """
+            with timeout of 2 seconds
+                tell application "Google Chrome"
+                    set winCount to count of windows
+                    if winCount is 0 then return "NO_WINDOWS"
+                    set sep to (ASCII character 31)
+                    set activeT to active tab of front window
+                    set activeURL to URL of activeT
+                    if activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" or activeURL contains "youtube.com/shorts" then
+                        return "TAB" & sep & activeURL
+                    end if
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            set u to URL of t
+                            if u contains "music.youtube.com" or u contains "youtube.com/watch" or u contains "youtube.com/shorts" then
+                                return "TAB" & sep & u
+                            end if
+                        end repeat
+                    end repeat
+                    return "NO_TAB" & sep & activeURL
+                end tell
+            end timeout
+            """)
+        var tabErr: NSDictionary?
+        let tabReply = tabScript?.executeAndReturnError(&tabErr).stringValue ?? ""
+        if let tabErr {
+            let code = tabErr[NSAppleScript.errorNumber] ?? "?"
+            let msg = tabErr[NSAppleScript.errorMessage] ?? "unknown error"
+            return YouTubeProbeSnapshot(
+                installed: true,
+                running: true,
+                automation: automation,
+                windowCount: 0,
+                rawError: "\(code): \(msg)",
+                checkedAt: Date()
+            )
+        }
+
+        if tabReply == "NO_WINDOWS" {
+            return YouTubeProbeSnapshot(
+                installed: true,
+                running: true,
+                automation: automation,
+                windowCount: 0,
+                checkedAt: Date()
+            )
+        }
+
+        let tabParts = tabReply.components(separatedBy: fieldSeparator)
+        let hasYouTubeTab = tabParts.first == "TAB"
+        let matchedURL = tabParts.count > 1 ? tabParts[1] : ""
+
+        // Verify JavaScript from Apple Events against a real tab (preferring the YouTube tab if present).
+        let jsProbe = #"""
+        (() => {
+          const p = location.pathname || "";
+          const h = location.hostname || "";
+          const ad = !!document.querySelector(".ad-showing, .ad-interrupting");
+          const vids = Array.from(document.querySelectorAll("video"));
+          const v = vids.find(x => !x.paused && x.readyState >= 1) || vids[0];
+          const meta = navigator.mediaSession && navigator.mediaSession.metadata;
+          const h1 = document.querySelector("h1.ytd-watch-metadata yt-formatted-string, h1.title yt-formatted-string");
+          const rawTitle = (meta && meta.title) || (h1 && h1.textContent) || document.title.replace(/\s*-\s*YouTube(\s+Music)?$/i, "");
+          const artist = (meta && meta.artist) || "";
+          const chEl = document.querySelector("#owner #channel-name a, ytd-channel-name a, ytmusic-player-bar .byline a");
+          const channel = chEl ? chEl.textContent : "";
+          const sep = "\u001f";
+          return [
+            h,
+            p,
+            ad ? "true" : "false",
+            v && Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration * 1000) : 0,
+            v && Number.isFinite(v.currentTime) ? Math.round(Math.max(0, v.currentTime) * 1000) : 0,
+            v && !v.paused && !v.ended ? "true" : "false",
+            String(rawTitle || "").trim(),
+            String(artist || "").trim(),
+            String(channel || "").trim()
+          ].join(sep);
+        })()
+        """#
+        let escapedJS = jsProbe
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: " ")
+
+        let jsScriptSource = """
+            with timeout of 2 seconds
+                tell application "Google Chrome"
+                    set targetTab to active tab of front window
+                    set activeURL to URL of targetTab
+                    if not (activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" or activeURL contains "youtube.com/shorts") then
+                        repeat with w in windows
+                            repeat with t in tabs of w
+                                set u to URL of t
+                                if u contains "music.youtube.com" or u contains "youtube.com/watch" or u contains "youtube.com/shorts" then
+                                    set targetTab to t
+                                    exit repeat
+                                end if
+                            end repeat
+                        end repeat
+                    end if
+                    return execute targetTab javascript "\(escapedJS)"
+                end tell
+            end timeout
+            """
+        var jsErr: NSDictionary?
+        let jsReply = NSAppleScript(source: jsScriptSource)?.executeAndReturnError(&jsErr).stringValue ?? ""
+        if let jsErr {
+            let code = "\(jsErr[NSAppleScript.errorNumber] ?? "?")"
+            let msg = "\(jsErr[NSAppleScript.errorMessage] ?? "unknown error")"
+            let jsDisabled = code == "12" || msg.localizedCaseInsensitiveContains("JavaScript through AppleScript is turned off")
+            return YouTubeProbeSnapshot(
+                installed: true,
+                running: true,
+                automation: automation,
+                windowCount: 1,
+                chromeJS: jsDisabled ? .disabled : .error,
+                tabURL: matchedURL.isEmpty ? nil : matchedURL,
+                hasYouTubeTab: hasYouTubeTab,
+                rawError: "\(code): \(msg)",
+                checkedAt: Date()
+            )
+        }
+
+        let parts = jsReply.components(separatedBy: fieldSeparator)
+        guard parts.count == 9 else {
+            return YouTubeProbeSnapshot(
+                installed: true,
+                running: true,
+                automation: automation,
+                windowCount: 1,
+                chromeJS: .enabled,
+                tabURL: matchedURL.isEmpty ? nil : matchedURL,
+                hasYouTubeTab: hasYouTubeTab,
+                checkedAt: Date()
+            )
+        }
+
+        let host = parts[0]
+        let path = parts[1]
+        let isAd = parts[2] == "true"
+        let durationMS = Double(parts[3]) ?? 0
+        let positionMS = Double(parts[4]) ?? 0
+        let isPlaying = parts[5] == "true"
+        let cleaned = YouTubeMetadata.clean(rawTitle: parts[6], artist: parts[7], channel: parts[8], site: host)
+
+        return YouTubeProbeSnapshot(
+            installed: true,
+            running: true,
+            automation: automation,
+            windowCount: 1,
+            chromeJS: .enabled,
+            tabURL: matchedURL.isEmpty ? nil : matchedURL,
+            hasYouTubeTab: hasYouTubeTab,
+            isShorts: path.hasPrefix("/shorts/"),
+            isAdPlaying: isAd,
+            trackTitle: cleaned.title.isEmpty ? nil : cleaned.title,
+            trackArtist: cleaned.artist.isEmpty ? nil : cleaned.artist,
+            duration: durationMS / 1000,
+            position: positionMS / 1000,
+            isPlaying: isPlaying,
+            checkedAt: Date()
+        )
     }
 
     private func sample(_ player: (bundleID: String, app: String, durationMS: String)) -> Sample? {
@@ -71,6 +422,8 @@ final class PlayerProbe {
                 end timeout
                 """)
             return reply.flatMap { $0.data.isEmpty ? nil : Artwork.data($0.data) }
+        case "YouTube":
+            return lastYouTubeArtworkURL.map(Artwork.url)
         default:
             return nil
         }

@@ -72,6 +72,7 @@ final class AppSettings: ObservableObject {
         static let style = "lyricStyle", font = "lyricFont", textScale = "textScale", syncOffset = "syncOffset"
         static let autoSyncColors = "autoSyncColors", keepScreenAwake = "keepScreenAwake"
         static let showWhenUnlocked = "showWhenUnlocked", albumBackdrop = "albumBackdrop", disabledDisplays = "disabledDisplays"
+        static let ambientFullscreen = "ambientFullscreen"
         static let backdropOpacity = "backdropOpacity", backdropBlur = "backdropBlur"
         static let clockStyle = "lockClockStyle", supersonicEffect = "supersonicEffect"
         static let mapIn3D = "mapIn3D", mapFillsDisplay = "mapFillsDisplay"
@@ -91,6 +92,7 @@ final class AppSettings: ObservableObject {
     @Published var keepScreenAwake: Bool { didSet { defaults.set(keepScreenAwake, forKey: Key.keepScreenAwake) } }
     @Published var showWhenUnlocked: Bool { didSet { defaults.set(showWhenUnlocked, forKey: Key.showWhenUnlocked) } }
     @Published var albumBackdrop: Bool { didSet { defaults.set(albumBackdrop, forKey: Key.albumBackdrop) } }
+    @Published var ambientFullscreen: Bool { didSet { defaults.set(ambientFullscreen, forKey: Key.ambientFullscreen) } }
     @Published var backdropOpacity: Double { didSet { defaults.set(backdropOpacity, forKey: Key.backdropOpacity) } }
     @Published var backdropBlur: Double { didSet { defaults.set(backdropBlur, forKey: Key.backdropBlur) } }
     @Published var clockStyle: LockClockStyle { didSet { defaults.set(clockStyle.rawValue, forKey: Key.clockStyle) } }
@@ -167,6 +169,7 @@ final class AppSettings: ObservableObject {
         keepScreenAwake = bool(Key.keepScreenAwake, default: true)
         showWhenUnlocked = bool(Key.showWhenUnlocked, default: true)
         albumBackdrop = bool(Key.albumBackdrop, default: true)
+        ambientFullscreen = bool(Key.ambientFullscreen, default: false)
         backdropOpacity = clamped(Key.backdropOpacity, Self.backdropOpacityRange, default: 0.75)
         backdropBlur = clamped(Key.backdropBlur, Self.backdropBlurRange, default: 5.0)
         clockStyle = defaults.string(forKey: Key.clockStyle).flatMap(LockClockStyle.init(rawValue:)) ?? .liquidRetina

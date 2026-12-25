@@ -4,9 +4,25 @@ import Combine
 enum Player: String, CaseIterable {
     case spotify = "Spotify"
     case music = "Music"
+    case youtube = "YouTube"
 
-    var bundleID: String { self == .spotify ? "com.spotify.client" : "com.apple.Music" }
-    var displayName: String { self == .spotify ? "Spotify" : "Apple Music" }
+    var bundleID: String {
+        switch self {
+        case .spotify: return "com.spotify.client"
+        case .music: return "com.apple.Music"
+        case .youtube: return "com.google.Chrome"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .spotify: return "Spotify"
+        case .music: return "Apple Music"
+        case .youtube: return "YouTube"
+        }
+    }
+
+    var isBrowser: Bool { self == .youtube }
 }
 
 /// Whether macOS lets Sonic read a player (Automation permission).
@@ -115,7 +131,14 @@ final class PlayerLink: ObservableObject {
     private static func probe(_ player: Player) -> PlayerStatus {
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: player.bundleID) != nil
         let running = isRunning(player)
-        return PlayerStatus(installed: installed, running: running, access: running ? access(to: player, asking: false) : .unknown)
+        guard running else { return PlayerStatus(installed: installed, running: false, access: .unknown) }
+        let perm = access(to: player, asking: false)
+        if player.isBrowser && perm == .allowed {
+            // Automation is allowed, but Chrome also has a one-time menu toggle for JavaScript from Apple Events.
+            return PlayerStatus(installed: installed, running: true,
+                                access: PlayerProbe.checkChromeJSEnabled() ? .allowed : .notAsked)
+        }
+        return PlayerStatus(installed: installed, running: true, access: perm)
     }
 
     private static func isRunning(_ player: Player) -> Bool {

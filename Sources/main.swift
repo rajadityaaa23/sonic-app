@@ -12,6 +12,7 @@ func usage() -> Never {
         usage: Sonic --self-check
                Sonic --lyrics "<artist>" "<title>" <seconds>
                Sonic --render "<style>" <output.png> [seconds]
+               Sonic --render-scene <nowplaying|ambient> <output.png> [seconds]
                Sonic --render-gallery <output.png> [view] [<width>x<height>]
                Sonic --render-tile "<style>" <output.png>
         styles: \(LyricStyle.allCases.map(\.rawValue).joined(separator: ", "))
@@ -30,6 +31,12 @@ if let flag = arguments.firstIndex(of: "--render") {
     guard let position = requested else { usage() }
     // Top-level code runs on the main thread.
     exit(MainActor.assumeIsolated { Diagnostics.render(style: style, to: arguments[flag + 2], position: position) } ? 0 : 1)
+}
+if let flag = arguments.firstIndex(of: "--render-scene") {
+    guard arguments.count > flag + 2, let mode = Diagnostics.SceneMode(rawValue: arguments[flag + 1]) else { usage() }
+    let requested = arguments.count > flag + 3 ? Double(arguments[flag + 3]) : 1.35
+    guard let position = requested else { usage() }
+    exit(MainActor.assumeIsolated { Diagnostics.renderScene(mode: mode, to: arguments[flag + 2], position: position) } ? 0 : 1)
 }
 if let flag = arguments.firstIndex(of: "--render-gallery") {
     guard arguments.count > flag + 1 else { usage() }

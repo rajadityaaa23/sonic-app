@@ -297,8 +297,26 @@ final class SleepTimer: ObservableObject {
     }
 
     static func pauseActivePlayer(named player: String?) {
+        let chromePause = """
+            if application "Google Chrome" is running then
+                tell application "Google Chrome"
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            set u to URL of t
+                            if u contains "music.youtube.com" or u contains "youtube.com/watch" then
+                                try
+                                    execute t javascript "document.querySelectorAll('video').forEach(v => v.pause())"
+                                end try
+                            end if
+                        end repeat
+                    end repeat
+                end tell
+            end if
+            """
         let script: String
-        if player == Player.spotify.displayName {
+        if player == Player.youtube.displayName || player == Player.youtube.rawValue {
+            script = chromePause
+        } else if player == Player.spotify.displayName {
             script = "if application \"Spotify\" is running then tell application \"Spotify\" to pause"
         } else if player == Player.music.displayName {
             script = "if application \"Music\" is running then tell application \"Music\" to pause"
@@ -306,6 +324,7 @@ final class SleepTimer: ObservableObject {
             script = """
             if application "Spotify" is running then tell application "Spotify" to pause
             if application "Music" is running then tell application "Music" to pause
+            \(chromePause)
             """
         }
         DispatchQueue.global(qos: .utility).async {

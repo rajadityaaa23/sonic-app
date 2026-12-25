@@ -152,6 +152,84 @@ func runSelfCheck() {
     check(abs(pB - pA - 0.0064) < 0.0005,
           "supersonic: particle progress advances continuously at live wall-clock timestamps")
 
+    // (a) SupersonicSpeed cadenceProfile & integratedPhaseTime
+    let slowLyrics = TimedLyrics(tier: .wordLevel, words: slowWords)
+    let midLyrics = TimedLyrics(tier: .wordLevel, words: midWords)
+    let fastLyrics = TimedLyrics(tier: .wordLevel, words: fastWords)
+    let nilCadence = SupersonicSpeed.cadenceProfile(in: nil, at: 0)
+    let slowCadence = SupersonicSpeed.cadenceProfile(in: slowLyrics, at: 1.5)
+    let midCadence = SupersonicSpeed.cadenceProfile(in: midLyrics, at: 1.5)
+    let fastCadence = SupersonicSpeed.cadenceProfile(in: fastLyrics, at: 1.6)
+    check(nilCadence.densityRatio == 0 && nilCadence.intensity == 0,
+          "supersonic cadence: nil lyrics keep density and intensity at zero")
+    check(slowCadence.speedMultiplier < midCadence.speedMultiplier && midCadence.speedMultiplier < fastCadence.speedMultiplier,
+          "supersonic cadence: speedMultiplier increases monotonically slow < mid < fast")
+    check(slowCadence.densityRatio < midCadence.densityRatio && midCadence.densityRatio < fastCadence.densityRatio,
+          "supersonic cadence: densityRatio increases monotonically slow < mid < fast")
+    check(slowCadence.streakFactor < fastCadence.streakFactor,
+          "supersonic cadence: streakFactor scales up on fast verses")
+    let phaseSamples = stride(from: 0.0, through: 3.6, by: 0.07).map {
+        SupersonicSpeed.integratedPhaseTime(in: Diagnostics.sceneLyrics, at: $0)
+    }
+    let strictlyMonotonicPhase = zip(phaseSamples, phaseSamples.dropFirst()).allSatisfy { a, b in b > a }
+    let jumpFreePhase = zip(phaseSamples, phaseSamples.dropFirst()).allSatisfy { a, b in (b - a) < 0.25 }
+    check(strictlyMonotonicPhase && jumpFreePhase,
+          "supersonic phase: integratedPhaseTime is strictly monotonic and jump-free across cadence transitions")
+
+    // (b) WaterBackdropMath playback vs paused / reduceMotion
+    let wPhase1 = WaterBackdropMath.effectivePhase(clock: 1.25, isPlaying: true, reduceMotion: false, paused: false)
+    let wPhase2 = WaterBackdropMath.effectivePhase(clock: 2.85, isPlaying: true, reduceMotion: false, paused: false)
+    let wave1 = WaterBackdropMath.waveOffset(u: 0.35, v: 0.62, time: wPhase1, amplitude: 8.0)
+    let wave2 = WaterBackdropMath.waveOffset(u: 0.35, v: 0.62, time: wPhase2, amplitude: 8.0)
+    let lens1 = WaterBackdropMath.lensClearFactor(u: 0.35, v: 0.62, time: wPhase1)
+    let lens2 = WaterBackdropMath.lensClearFactor(u: 0.35, v: 0.62, time: wPhase2)
+    check(hypot(wave2.width - wave1.width, wave2.height - wave1.height) > 0.1
+          && abs(lens2 - lens1) > 0.005,
+          "water backdrop: active playback advances UV wave displacement and liquid-lens clear factor")
+    let pausedP1 = WaterBackdropMath.effectivePhase(clock: 1.25, isPlaying: false, reduceMotion: false, paused: false)
+    let pausedP2 = WaterBackdropMath.effectivePhase(clock: 2.85, isPlaying: false, reduceMotion: false, paused: false)
+    let rmP1 = WaterBackdropMath.effectivePhase(clock: 1.25, isPlaying: true, reduceMotion: true, paused: false)
+    let rmP2 = WaterBackdropMath.effectivePhase(clock: 2.85, isPlaying: true, reduceMotion: true, paused: false)
+    check(pausedP1 == pausedP2 && rmP1 == rmP2
+          && WaterBackdropMath.waveOffset(u: 0.35, v: 0.62, time: pausedP1, amplitude: 8.0)
+             == WaterBackdropMath.waveOffset(u: 0.35, v: 0.62, time: pausedP2, amplitude: 8.0)
+          && WaterBackdropMath.lensClearFactor(u: 0.35, v: 0.62, time: rmP1)
+             == WaterBackdropMath.lensClearFactor(u: 0.35, v: 0.62, time: rmP2),
+          "water backdrop: phase, waves, and lenses freeze with zero delta when paused or Reduce Motion is enabled")
+
+    // (c) AeroplaneFlowModel smooth monotonic cursor across words & line boundaries + bounded non-overlapping layout
+    let flowLyrics = Diagnostics.sceneLyrics
+    let cursorTimes = stride(from: -0.2, through: 3.9, by: 0.02).map {
+        AeroplaneFlowModel.continuousCursor(in: flowLyrics.words, at: $0)
+    }
+    let cursorMonotonic = zip(cursorTimes, cursorTimes.dropFirst()).allSatisfy { a, b in b > a }
+    let cursorSmooth = zip(cursorTimes, cursorTimes.dropFirst()).allSatisfy { a, b in (b - a) < 0.35 }
+    check(cursorMonotonic && cursorSmooth,
+          "aeroplane flow: continuousCursor increases strictly monotonically across words and line boundaries without snaps")
+    let aeroplaneExcerpt = DemoTrack.lyrics(for: .aeroplane)
+    let excerptStates = AeroplaneFlowModel.wordStates(
+        in: aeroplaneExcerpt,
+        at: (aeroplaneExcerpt.words.first?.start ?? 14.8) + 0.3,
+        canvas: CGSize(width: 1440, height: 900),
+        band: 504,
+        scale: 1.0
+    )
+    check(!excerptStates.isEmpty && excerptStates.count <= AeroplaneFlowModel.maxVisibleWords,
+          "aeroplane flow: handles non-zero line indices and caps simultaneous visible words to \(AeroplaneFlowModel.maxVisibleWords)")
+    let sceneStates = AeroplaneFlowModel.wordStates(
+        in: flowLyrics,
+        at: 1.35,
+        canvas: CGSize(width: 1440, height: 900),
+        band: 504,
+        scale: 1.0
+    )
+    let orderedByDepth = zip(sceneStates, sceneStates.dropFirst()).allSatisfy { back, front in
+        back.depthOffset >= front.depthOffset && back.y < front.y
+    }
+    let boundedScales = sceneStates.allSatisfy { $0.scale > 0.15 && $0.scale < 3.0 && $0.fontSize >= 12.0 }
+    check(sceneStates.count >= 2 && orderedByDepth && boundedScales,
+          "aeroplane flow: renders non-overlapping depth-ordered words with bounded scales and font sizes")
+
     // Word pictures
     check(WordVisuals.key("Burnin'") == "burnin" && WordVisuals.variants("burning").contains("burn") && WordVisuals.variants("eyes").contains("eye")
           && WordVisuals.variants("stopped").contains("stop"), "word stems")
@@ -273,6 +351,33 @@ func runSelfCheck() {
     check(syncDict.count == 2 && syncDict["c"] == 1.0, "per-track sync: caps stored offsets at maxEntries")
     syncDict = AppSettings.storePerTrackOffset(0, for: "c", in: syncDict, maxEntries: 2)
     check(syncDict["c"] == nil, "per-track sync: zero removes the stored entry")
+
+    // YouTube metadata cleaning & Chrome AppleScript reply parsing
+    let ytm = YouTubeMetadata.clean(rawTitle: "Tum Hi Ho", artist: "Arijit Singh - Topic", channel: "T-Series", site: "music.youtube.com")
+    check(ytm.title == "Tum Hi Ho" && ytm.artist == "Arijit Singh", "youtube metadata: strips - Topic on YouTube Music")
+    let ytVid = YouTubeMetadata.clean(rawTitle: "The Weeknd - Blinding Lights (Official Video)", artist: "", channel: "TheWeekndVEVO", site: "www.youtube.com")
+    check(ytVid.title == "Blinding Lights" && ytVid.artist == "The Weeknd", "youtube metadata: splits Artist - Title and strips (Official Video)")
+    let ytPipe = YouTubeMetadata.clean(rawTitle: "Artist - Song [Official Audio] | Lyrics", artist: "", channel: "SomeChannel", site: "www.youtube.com")
+    check(ytPipe.title == "Song" && ytPipe.artist == "Artist", "youtube metadata: strips brackets and trailing pipe")
+    let ytNoDash = YouTubeMetadata.clean(rawTitle: "Starboy (Official Audio)", artist: "", channel: "TheWeekndVEVO", site: "www.youtube.com")
+    check(ytNoDash.title == "Starboy" && ytNoDash.artist == "TheWeeknd", "youtube metadata: falls back to cleaned channel name")
+
+    let sep = "\u{1F}"
+    let chromeReply = ["music.youtube.com", "Song", "Artist - Topic", "T-Series", "200000", "12500", "true", "https://i.ytimg.com/vi/abc/hqdefault.jpg"].joined(separator: sep)
+    let parsedChrome = PlayerProbe.parseChromeReply(chromeReply, sampledAt: Date())
+    check(parsedChrome?.sample.player == Player.youtube.rawValue
+          && parsedChrome?.sample.track.artist == "Artist"
+          && parsedChrome?.sample.track.duration == 200
+          && parsedChrome?.sample.position == 12.5
+          && parsedChrome?.sample.isPlaying == true
+          && parsedChrome?.artworkURL?.host == "i.ytimg.com",
+          "chrome probe: parses valid YouTube reply")
+    let badChromeReply = ["www.youtube.com", "Song", "", "Channel", "0", "-1", "true", ""].joined(separator: sep)
+    check(PlayerProbe.parseChromeReply(badChromeReply, sampledAt: Date()) == nil, "chrome probe: rejects zero duration / negative position")
+    check(PlayerProbe.validatedYouTubeArtworkURL("https://i.ytimg.com/vi/abc/hqdefault.jpg") != nil
+          && PlayerProbe.validatedYouTubeArtworkURL("https://evil.example.com/a.jpg") == nil
+          && PlayerProbe.validatedYouTubeArtworkURL("http://i.ytimg.com/vi/abc/hqdefault.jpg") == nil,
+          "chrome probe: enforces https and allowlisted artwork hosts")
 
     guard failures == 0 else {
         print("self-check: \(failures) failure(s)")

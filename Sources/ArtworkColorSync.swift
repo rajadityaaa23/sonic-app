@@ -124,13 +124,30 @@ final class ArtworkColorSync: ObservableObject {
         self.monitor = monitor
         self.settings = settings
         monitor.$track.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }.store(in: &observers)
-        settings.$autoSyncColors.removeDuplicates()
-            .combineLatest(settings.$style.removeDuplicates(), settings.$albumBackdrop.removeDuplicates())
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }.store(in: &observers)
+        Publishers.MergeMany([
+            settings.$autoSyncColors.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+            settings.$style.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+            settings.$albumBackdrop.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+            settings.$ambientFullscreen.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+            settings.$extraTrackBadge.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+            settings.$extraTrackToast.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+        ])
+        .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }.store(in: &observers)
     }
 
     /// Artwork is only fetched when something will use it.
-    private var isNeeded: Bool { settings.autoSyncColors || settings.style.usesArtworkPalette || settings.albumBackdrop }
+    private var isNeeded: Bool {
+        settings.autoSyncColors
+            || settings.style.usesArtworkPalette
+            || settings.albumBackdrop
+            || settings.ambientFullscreen
+            || settings.extraTrackBadge
+            || settings.extraTrackToast
+    }
+
+    private var wantsBackdropImages: Bool {
+        settings.albumBackdrop || settings.ambientFullscreen || settings.extraTrackBadge || settings.extraTrackToast
+    }
 
     private func sync() {
         guard let track = monitor.track else {
@@ -143,7 +160,7 @@ final class ArtworkColorSync: ObservableObject {
             loadingTrack = nil
             return
         }
-        let wantBackdrop = settings.albumBackdrop
+        let wantBackdrop = wantsBackdropImages
         // Keep the current track's cover cached when toggled off so the lock-screen button keeps showing it,
         // but clear stale artwork if the track changes while Album Cover Backdrop is off.
         if !wantBackdrop && backdropTrack != track {
@@ -182,13 +199,16 @@ final class ArtworkColorSync: ObservableObject {
         self.accent = accent
         self.palette = palette
         self.backdropLuminance = luminance
-        if includedBackdrop && settings.albumBackdrop {
+        if includedBackdrop && wantsBackdropImages {
             loadedBackdropTrack = track
-            if let primary = rawBackdrop ?? backdrop {
-                // Share a single NSImage backing buffer across both properties to halve backdrop RAM.
-                let shared = NSImage(cgImage: primary, size: NSSize(width: primary.width, height: primary.height))
-                self.rawBackdrop = shared
-                blurredBackdrop = shared
+            if let raw = rawBackdrop {
+                let rawImage = NSImage(cgImage: raw, size: NSSize(width: raw.width, height: raw.height))
+                self.rawBackdrop = rawImage
+                if let backdrop {
+                    blurredBackdrop = NSImage(cgImage: backdrop, size: NSSize(width: backdrop.width, height: backdrop.height))
+                } else {
+                    blurredBackdrop = rawImage
+                }
                 backdropTrack = track
             } else {
                 blurredBackdrop = nil
@@ -198,8 +218,8 @@ final class ArtworkColorSync: ObservableObject {
         }
         log(accent.map { "album art: accent \($0.hexString), \(palette?.count ?? 0) card colours" } ?? "album art: no usable artwork for current track")
         applyAccent()
-        // If albumBackdrop was turned on while a colours-only fetch was already in flight, run again for the backdrop.
-        if settings.albumBackdrop && loadedBackdropTrack != track { sync() }
+        // If albumBackdrop / ambient / badge was turned on while a colours-only fetch was already in flight, run again for the backdrop.
+        if wantsBackdropImages && loadedBackdropTrack != track { sync() }
     }
 
     private func applyAccent() {
@@ -272,8 +292,8 @@ final class ArtworkColorSync: ObservableObject {
         let accent = image.flatMap(AccentExtractor.accent(of:))
         let palette = image.flatMap(AccentExtractor.palette(of:))
         let luminance = image.map(averageLuminance(of:)) ?? 0.25
-        // The live lock-screen view blurs via SwiftUI, so skip the redundant CoreImage pass and duplicate bitmap.
-        return (accent, palette, nil, wantBackdrop ? image : nil, luminance)
+        let blurred = wantBackdrop ? image.flatMap { makeBlurredBackdrop(from: $0) } : nil
+        return (accent, palette, blurred, wantBackdrop ? image : nil, luminance)
     }
 
     private static func image(from artwork: Artwork?, maxDimension: Int) async -> CGImage? {

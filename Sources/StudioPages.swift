@@ -79,12 +79,18 @@ struct LockScreenStudioView: View {
     }
 
     private var backdropCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let backdropControlsActive = settings.albumBackdrop || settings.ambientFullscreen
+        return VStack(alignment: .leading, spacing: 14) {
             StudioSectionHeader("Album Cover Backdrop", subtitle: "Full-bleed artwork tinted behind your lock-screen lyrics & clock")
             SettingSwitch(
                 title: "Enable Album Cover Backdrop",
-                detail: "Shows a softly blurred cover behind your lock screen whenever music plays.",
+                detail: "Shows a water-animated cover behind your lock screen whenever music plays.",
                 isOn: $settings.albumBackdrop
+            )
+            SettingSwitch(
+                title: "Ambient Fullscreen mode",
+                detail: "Keep the full-bleed water album cover backdrop & particles active when unlocked too.",
+                isOn: $settings.ambientFullscreen
             )
             Rectangle().fill(StudioPalette.hairline).frame(height: 1)
 
@@ -102,8 +108,8 @@ struct LockScreenStudioView: View {
                     range: AppSettings.backdropBlurRange
                 )
             }
-            .opacity(settings.albumBackdrop ? 1 : 0.42)
-            .disabled(!settings.albumBackdrop)
+            .opacity(backdropControlsActive ? 1 : 0.42)
+            .disabled(!backdropControlsActive)
         }
         .padding(18)
         .studioCard()
@@ -450,6 +456,31 @@ struct ConnectionsStudioView: View {
             }
 
             timingCard
+
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(StudioPalette.amber.opacity(0.14))
+                        .frame(width: 38, height: 38)
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(StudioPalette.amber)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("YouTube & Chrome Setup Guide")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(StudioPalette.textPrimary)
+                    Text("Full no-extension walkthrough, troubleshooting rules, and a live 5-step verification check.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(StudioPalette.textSecondary)
+                }
+                Spacer(minLength: 8)
+                Button("Open Guide & Verify") { model.navigate(to: .youtubeGuide) }
+                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                    .fixedSize()
+            }
+            .padding(16)
+            .studioCard()
         }
         .padding(.horizontal, 24)
         .padding(.top, 18)

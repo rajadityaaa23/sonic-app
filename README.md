@@ -33,6 +33,7 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#all-24-styles">All 24 Styles</a> ·
   <a href="#install">Install</a> ·
+  <a href="#walkthrough-guide">Walkthrough Guide</a> ·
   <a href="#documentation">Docs</a>
 </p>
 
@@ -55,7 +56,7 @@ The goal is straightforward: anyone who listens to music on a computer should be
 | **24 Live Lyric Styles** | Three distinct families — **Kinetic type** (9), **Motion scenes** (9), and **Phone screens** (6) — each tuned to fill a balanced visual footprint at any screen size. |
 | **Album Cover Lock-Screen Backdrop** | Full-bleed blurred album artwork extending edge-to-edge behind the top notch and bottom login area (`AlbumBackdropView`), complete with live visibility and blur sliders, a palette-tinted drifting atmospheric orb, and a quick menu-bar toggle. |
 | **10 Real-Time Lock-Screen Clocks** | Ten handcrafted digital clock faces (`LockClockStyle`) — *Liquid Retina*, *Windows 11*, *Windows 10 Metro*, *Liquid Glass Outline*, *Stacked Poster*, *Classic Serif*, *Cyber Monospace*, *Retro LED*, *Minimal Pill*, and *Neon Vapor*. |
-| **Spotify & Apple Music** | Automatic detection and playback polling with zero-config track syncing and artwork colour extraction (`ArtworkColorSync`). |
+| **Spotify, Apple Music & YouTube** | Automatic detection and playback polling for Spotify, Apple Music, and YouTube / YouTube Music in Google Chrome (no browser extension required), with artwork colour extraction (`ArtworkColorSync`). |
 | **Menu Bar First** | Lives quietly in the macOS menu bar with a monochrome vector template icon, one-click favourite styles, playback controls, and global keyboard shortcuts. |
 | **Word-Level Timing** | Highlights every word as it is sung, handles long held notes, instrumental gaps, and falls back gracefully when only line-level or unsynced lyrics are available. |
 | **Native Windows Overlay** | Standalone Rust + Win32 + Direct2D/DirectWrite + SMTC app in [`windows/`](windows/README.md) with LRCLIB time-synced lyrics, blurred foggy album-cover backdrop (`≤256 px`), bounded lyric cache (8 tracks), system tray controls, and ~0% idle CPU. |
@@ -207,6 +208,84 @@ cargo build --release
 
 - **macOS:** Quit **Sonic** from the menu bar and move `Sonic.app` from **Applications** to the Trash.
 - **Windows:** Right-click the **Sonic** system tray icon → **Quit**, then delete `Sonic-Windows-x64.exe` (and optionally remove `%LOCALAPPDATA%\Sonic\` to clear saved preferences and logs).
+
+---
+
+## Walkthrough Guide
+
+Follow this step-by-step guide to go from download to live, word-by-word synced lyrics with **Spotify**, **Apple Music**, or **YouTube / YouTube Music** in Google Chrome (no browser extension required).
+
+### Step 1 — Install & Launch Sonic
+
+1. Download **`Sonic-macOS.dmg`** from [GitHub Releases](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg) (or build from source with `./build.sh`).
+2. Drag **`Sonic.app`** into your **Applications** folder.
+3. On first launch, right-click **`Sonic.app` → Open** (or allow it under **System Settings → Privacy & Security → Open Anyway**).
+4. Sonic appears in your menu bar and opens the **Sonic Studio** window.
+
+<p align="center">
+  <img src="assets/window.png" alt="Step 1 — Sonic Studio main window showing the Discover Effects Store" width="100%"/>
+</p>
+
+### Step 2 — Connect Your Music Player
+
+Open **Connections** in the left navigation rail. You'll see live status cards for **Spotify**, **Apple Music**, and **YouTube** (Google Chrome), plus the global **Timing & Sync** slider and a shortcut to the dedicated **YouTube Setup** guide.
+
+- **Spotify / Apple Music:** Open the app, click **Allow** when macOS asks for Automation permission, and play a song.
+- **YouTube / YouTube Music (Google Chrome):** No browser extension needed — continue to **Step 3** below.
+
+<p align="center">
+  <img src="assets/guide-connections.png" alt="Step 2 — Connections page with Spotify, Apple Music, YouTube cards, Timing & Sync, and YouTube Setup Guide button" width="100%"/>
+</p>
+
+### Step 3 — Set Up & Verify YouTube (Google Chrome)
+
+Open **YouTube Setup** in the left navigation rail (or click **Open Guide & Verify** from Connections).
+
+1. **Open Google Chrome** (Sonic uses native macOS AppleScript — no extension required).
+2. In Chrome's top macOS menu bar, enable:
+   **View › Developer › Allow JavaScript from Apple Events** *(one-time toggle — Chrome remembers it)*.
+3. When macOS prompts for Automation permission, click **Allow** (or enable **Google Chrome** under **Sonic** in **System Settings › Privacy & Security › Automation**).
+4. Open a track on **`https://music.youtube.com`** or a regular **`https://www.youtube.com/watch?v=…`** video.
+5. Click **Verify Now** inside Sonic to run the live 5-step verification check.
+
+<p align="center">
+  <img src="assets/guide-youtube-setup.png" alt="Step 3 — In-app YouTube Setup & Live Verification screen showing the 5-step diagnostic checklist and raw diagnostic details" width="100%"/>
+</p>
+
+| Check | What it verifies | Common fix |
+| :--- | :--- | :--- |
+| **1. Google Chrome installed** | Confirms `com.google.Chrome` exists on your Mac | Install Google Chrome |
+| **2. Google Chrome running** | Confirms Chrome is currently open | Click **Chrome** |
+| **3. macOS Automation permission** | Confirms Sonic can send Apple Events to Chrome | Allow prompt or toggle ON in **Privacy & Security › Automation** (`-1743` = denied, `-1744` = not asked yet) |
+| **4. Allow JavaScript from Apple Events** | Verifies Chrome allows AppleScript JS on a real open tab | Enable **View › Developer › Allow JavaScript from Apple Events** (fixes error `12`) |
+| **5. YouTube / YouTube Music playback** | Reads live track title, artist, duration, and playback position | Open `music.youtube.com` or `youtube.com/watch?v=…` (Shorts and active ads are skipped automatically) |
+
+> **Player priority rule:** Sonic follows whichever player is currently playing. If multiple players are playing at the same time, priority is **Spotify → Apple Music → YouTube**.
+
+### Step 4 — Pick a Style, Customize Lock Screen & Typography
+
+Once your player is connected, customize how lyrics appear:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/window-clock.png" alt="Lock Screen Studio with album cover backdrop and 10 clocks" width="100%"/><br/>
+      <sub><strong>Lock Screen Studio</strong> — toggle the Album Cover Backdrop, tune visibility &amp; blur, and choose from 10 clocks.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/window-size.png" alt="Typography Studio with typeface, scale, and colour sync" width="100%"/><br/>
+      <sub><strong>Typography Studio</strong> — pick a typeface, adjust scale, and sync colours automatically from album art.</sub>
+    </td>
+  </tr>
+</table>
+
+### Step 5 — Quick Troubleshooting
+
+- **Error `12` in YouTube Setup:** Chrome's **View › Developer › Allow JavaScript from Apple Events** toggle is off. Turn it on once and click **Verify Now**.
+- **Error `-1743` (Automation denied):** Open **System Settings › Privacy & Security › Automation** and enable **Google Chrome** (or Spotify / Apple Music) under **Sonic**.
+- **Error `-1744` (needs consent):** Click **Reset Permission** in **YouTube Setup** so macOS prompts again.
+- **No lyrics on a YouTube Short or ad:** Sonic intentionally ignores `/shorts/` URLs, home/browse pages, and active ads (`.ad-showing` / `.ad-interrupting`).
+- **0 open Chrome windows:** Open a Chrome window with a YouTube tab so Sonic can verify JavaScript execution accurately.
 
 ---
 

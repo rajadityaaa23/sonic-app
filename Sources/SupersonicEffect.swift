@@ -4,10 +4,30 @@ import SwiftUI
 enum SupersonicSpeed {
     /// Rolling half-window (seconds on each side of `position`) used to measure singing density.
     static let windowHalfSeconds = 1.6
-    /// Below this rate (words per second), particles stay subtle/calm.
+    /// Below this rate (words per second), intensity stays at 0 (calm ambient drift).
     static let startWPS = 3.0
-    /// At or above this rate (words per second), particles reach full cinematic warp intensity.
+    /// At or above this rate (words per second), intensity reaches 1.0 (full warp burst).
     static let fullWPS = 5.6
+
+    static let minSpeedMultiplier = 0.28
+    static let maxSpeedMultiplier = 2.65
+    private static let phaseStepSeconds = 0.1
+
+    struct CadenceProfile: Equatable {
+        let wps: Double
+        let intensity: Double
+        let speedMultiplier: Double
+        let densityRatio: Double
+        let streakFactor: Double
+
+        static let idle = CadenceProfile(
+            wps: 0,
+            intensity: 0,
+            speedMultiplier: minSpeedMultiplier,
+            densityRatio: 0,
+            streakFactor: 0
+        )
+    }
 
     static func wordsPerSecond(in lyrics: TimedLyrics?, at position: Double) -> Double {
         guard let lyrics, !lyrics.words.isEmpty else { return 0 }
@@ -26,40 +46,185 @@ enum SupersonicSpeed {
         // Smoothstep eases in and out cleanly with zero abrupt flicker.
         return raw * raw * (3 - 2 * raw)
     }
+
+    /// Computes a full cadence profile (speed multiplier, density, and streak length factor)
+    /// blending rolling WPS with instantaneous inter-word onset cadence.
+    static func cadenceProfile(in lyrics: TimedLyrics?, at position: Double) -> CadenceProfile {
+        guard let lyrics, !lyrics.words.isEmpty else { return .idle }
+        let wps = wordsPerSecond(in: lyrics, at: position)
+        let intensity = intensity(in: lyrics, at: position)
+        let localRate = instantaneousWordRate(in: lyrics.words, at: position)
+        return profile(wps: wps, intensity: intensity, localRate: localRate)
+    }
+
+    /// Continuous, jump-free monotonic phase integral over [0, position].
+    /// Evaluates piecewise-constant speedMultiplier buckets at 0.1s resolution in O(buckets + words).
+    static func integratedPhaseTime(in lyrics: TimedLyrics?, at position: Double) -> Double {
+        guard let lyrics, !lyrics.words.isEmpty, position > 0 else {
+            return position * minSpeedMultiplier
+        }
+        let sortedStarts = lyrics.words.map(\.start).sorted()
+        let dt = phaseStepSeconds
+        let fullBuckets = Int(floor(position / dt))
+        let remainder = position - Double(fullBuckets) * dt
+
+        var lo = 0
+        var hi = 0
+        var localCursor = 0
+        let n = sortedStarts.count
+        var phase = 0.0
+
+        func speedAt(_ t: Double) -> Double {
+            let winStart = t - windowHalfSeconds
+            let winEnd = t + windowHalfSeconds
+            while lo < n && sortedStarts[lo] < winStart { lo += 1 }
+            while hi < n && sortedStarts[hi] <= winEnd { hi += 1 }
+            let wps = Double(max(0, hi - lo)) / (windowHalfSeconds * 2.0)
+
+            while localCursor + 1 < n && sortedStarts[localCursor + 1] <= t { localCursor += 1 }
+            let localRate = localRateFromSorted(sortedStarts, near: localCursor, at: t)
+            let effWPS = wps * 0.65 + localRate * 0.35
+            let norm = smoothstep((effWPS - 1.2) / (6.2 - 1.2))
+            return minSpeedMultiplier + (maxSpeedMultiplier - minSpeedMultiplier) * pow(norm, 0.95)
+        }
+
+        if fullBuckets > 0 {
+            for b in 0..<fullBuckets {
+                let sampleT = (Double(b) + 0.5) * dt
+                phase += dt * speedAt(sampleT)
+            }
+        }
+        if remainder > 0 {
+            let tailT = (Double(fullBuckets) + 0.5) * dt
+            phase += remainder * speedAt(tailT)
+        }
+        return phase
+    }
+
+    private static func profile(wps: Double, intensity: Double, localRate: Double) -> CadenceProfile {
+        let effectiveWPS = wps * 0.65 + localRate * 0.35
+        let norm = smoothstep((effectiveWPS - 1.2) / (6.2 - 1.2))
+        let speedMultiplier = minSpeedMultiplier + (maxSpeedMultiplier - minSpeedMultiplier) * pow(norm, 0.95)
+        let densityRatio = 0.26 + 0.74 * norm
+        let streakFactor = 0.12 + 0.88 * pow(norm, 1.05)
+        return CadenceProfile(
+            wps: wps,
+            intensity: intensity,
+            speedMultiplier: speedMultiplier,
+            densityRatio: densityRatio,
+            streakFactor: streakFactor
+        )
+    }
+
+    private static func instantaneousWordRate(in words: [TimedWord], at position: Double) -> Double {
+        guard words.count >= 2 else {
+            return words.first.map { abs(position - $0.start) < 0.8 ? 1.5 : 0.0 } ?? 0.0
+        }
+        // Scan for nearest onset pair around `position`.
+        var bestIdx = 0
+        var bestDist = abs(words[0].start - position)
+        for i in 1..<words.count {
+            let d = abs(words[i].start - position)
+            if d < bestDist {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        let gap: Double
+        if bestIdx > 0 && (bestIdx + 1 >= words.count || position <= words[bestIdx].start) {
+            gap = max(0.13, words[bestIdx].start - words[bestIdx - 1].start)
+        } else if bestIdx + 1 < words.count {
+            gap = max(0.13, words[bestIdx + 1].start - words[bestIdx].start)
+        } else {
+            gap = 0.8
+        }
+        let proximity = max(0.0, 1.0 - bestDist / 1.1)
+        return min(8.5, 1.0 / gap) * proximity
+    }
+
+    private static func localRateFromSorted(_ starts: [Double], near cursor: Int, at t: Double) -> Double {
+        let n = starts.count
+        guard n >= 2 else {
+            return n == 1 && abs(t - starts[0]) < 0.8 ? 1.5 : 0.0
+        }
+        let left = max(0, min(cursor, n - 1))
+        let right = min(n - 1, left + 1)
+        let dLeft = abs(t - starts[left])
+        let dRight = abs(starts[right] - t)
+        let nearestDist = min(dLeft, dRight)
+        let gap: Double
+        if left < right {
+            gap = max(0.13, starts[right] - starts[left])
+        } else if left > 0 {
+            gap = max(0.13, starts[left] - starts[left - 1])
+        } else {
+            gap = 0.8
+        }
+        let proximity = max(0.0, 1.0 - nearestDist / 1.1)
+        return min(8.5, 1.0 / gap) * proximity
+    }
+
+    private static func smoothstep(_ x: Double) -> Double {
+        let t = min(max(x, 0), 1)
+        return t * t * (3 - 2 * t)
+    }
 }
 
-/// Cinematic star-dust / warp particles streaming softly outward from behind the lyrics
-/// during fast verses.
+/// Cinematic star-dust / warp particles streaming outward from behind the lyrics
+/// in sync with singing cadence.
 struct SupersonicLinesView: View {
-    let intensity: Double
-    let clock: Double
+    let cadence: SupersonicSpeed.CadenceProfile
+    let phaseTime: Double
+    var isPlaying: Bool = true
+    var originYRatio: Double = 0.38
+
+    init(cadence: SupersonicSpeed.CadenceProfile, phaseTime: Double, isPlaying: Bool = true, originYRatio: Double = 0.38) {
+        self.cadence = cadence
+        self.phaseTime = phaseTime
+        self.isPlaying = isPlaying
+        self.originYRatio = originYRatio
+    }
+
+    init(intensity: Double, clock: Double) {
+        let clamped = min(max(intensity, 0), 1)
+        self.cadence = SupersonicSpeed.CadenceProfile(
+            wps: clamped * SupersonicSpeed.fullWPS,
+            intensity: clamped,
+            speedMultiplier: SupersonicSpeed.minSpeedMultiplier + clamped * (SupersonicSpeed.maxSpeedMultiplier - SupersonicSpeed.minSpeedMultiplier),
+            densityRatio: clamped,
+            streakFactor: clamped
+        )
+        self.phaseTime = clock * 0.6
+        self.isPlaying = true
+        self.originYRatio = 0.38
+    }
 
     var body: some View {
-        let clamped = min(max(intensity, 0), 1)
-        // Only render warp-dust specks once lyric density crosses startWPS, scaling smoothly with intensity.
-        if clamped > 0.01 {
+        let density = min(max(cadence.densityRatio, 0), 1)
+        if density > 0.01 {
             Canvas { graphics, size in
-                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.48)
-                let maxR = hypot(size.width, size.height) * 0.58
-                let totalCount = 38
+                let center = CGPoint(x: size.width * 0.50, y: size.height * originYRatio)
+                let maxR = hypot(size.width, size.height) * 0.60
+                let totalCount = 48
+                let streakFactor = min(max(cadence.streakFactor, 0), 1)
 
                 for i in 0..<totalCount {
-                    // Fade particles in smoothly by index instead of popping at integer thresholds.
-                    let presence = min(1, max(0, (clamped * Double(totalCount) - Double(i)) / 4.0))
+                    // Smooth per-particle fade-in as density ramps from ambient (~12 particles) to burst (48).
+                    let presence = min(1, max(0, (density * Double(totalCount) - Double(i)) / 4.0))
                     guard presence > 0.01 else { continue }
 
                     let seed = Double(i) * 2.3999632 // golden-angle spread around the whole frame
-                    let wobble = sin(clock * 0.15 + Double(i) * 1.13) * 0.03
+                    let wobble = sin(phaseTime * 0.22 + Double(i) * 1.13) * 0.028
                     let angle = seed + wobble
                     let phase = Self.positiveUnit(Double(i) * 0.3719)
-                    // Keep particle speed independent of intensity: multiplying a varying speed by wall-clock
-                    // time (~8e8 s) jumps particles randomly across the frame whenever intensity ramps.
-                    let speed = 0.34 + Double(i % 5) * 0.06
-                    let progress = Self.particleProgress(clock: clock, phase: phase, speed: speed)
+                    let baseSpeed = 0.26 + Double(i % 5) * 0.045
+                    let progress = Self.particleProgress(clock: phaseTime, phase: phase, speed: baseSpeed)
 
-                    // Exponential perspective acceleration so specks drift gently near center & streak fast toward edges.
-                    let radius = maxR * CGFloat(0.14 + progress * progress * 0.92)
-                    let streakLen = max(2.2, CGFloat(3.5 + clamped * 26.0 * (progress * progress)))
+                    // Exponential perspective acceleration from vanishing point toward screen edges.
+                    let p2 = progress * progress
+                    let radius = maxR * CGFloat(0.12 + p2 * 0.94)
+                    let rawLen: Double = 4.5 + streakFactor * 54.0 * (0.20 + 0.80 * p2)
+                    let streakLen = max(CGFloat(3.0), CGFloat(rawLen))
                     let innerR = max(0, radius - streakLen)
 
                     let dx = CGFloat(cos(angle))
@@ -68,9 +233,13 @@ struct SupersonicLinesView: View {
                     let head = CGPoint(x: center.x + dx * radius, y: center.y + dy * radius)
 
                     let lifeFade = sin(progress * .pi)
-                    let sizeRand = 0.65 + 0.55 * abs(sin(Double(i) * 4.17))
-                    let alpha = clamped * presence * lifeFade * (0.48 + 0.42 * sizeRand)
+                    let sizeRand = 0.72 + 0.48 * abs(sin(Double(i) * 4.17))
+                    let visibility = 0.45 + 0.55 * streakFactor
+                    let alpha = min(1.0, visibility * presence * lifeFade * (0.62 + 0.38 * sizeRand))
                     guard alpha > 0.02 else { continue }
+
+                    let warmGold = Color(red: 1.0, green: 0.95, blue: 0.72)
+                    let brightCore = Color(red: 1.0, green: 0.99, blue: 0.94)
 
                     var streak = Path()
                     streak.move(to: tail)
@@ -79,18 +248,17 @@ struct SupersonicLinesView: View {
                     graphics.stroke(
                         streak,
                         with: .linearGradient(
-                            Gradient(colors: [.clear, .white.opacity(alpha * 0.65), .white.opacity(alpha)]),
+                            Gradient(colors: [.clear, warmGold.opacity(alpha * 0.75), brightCore.opacity(alpha)]),
                             startPoint: tail,
                             endPoint: head
                         ),
-                        style: StrokeStyle(lineWidth: CGFloat((1.0 + clamped * 1.2) * sizeRand), lineCap: .round)
+                        style: StrokeStyle(lineWidth: CGFloat((1.2 + streakFactor * 1.65) * sizeRand), lineCap: .round)
                     )
 
-                    // Tiny crisp bright tip gives the sparkling dust-particle look instead of flat lines.
-                    let dotR = CGFloat((0.9 + clamped * 0.9) * sizeRand)
+                    let dotR = CGFloat((1.1 + streakFactor * 1.15) * sizeRand)
                     graphics.fill(
                         Path(ellipseIn: CGRect(x: head.x - dotR, y: head.y - dotR, width: dotR * 2, height: dotR * 2)),
-                        with: .color(.white.opacity(min(1, alpha * 1.15)))
+                        with: .color(brightCore.opacity(min(1, alpha * 1.2)))
                     )
                 }
             }

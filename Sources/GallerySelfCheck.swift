@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 /// Checks of the pure logic of the window and of the app shell around it, run as part of `--self-check`.
 /// Returns what failed.
 func gallerySelfCheck() -> [String] {
-    (demoSongChecks() + demoLoopChecks() + pinAndLayoutChecks() + playerChecks() + stillPassChecks()).map { "gallery: " + $0 }
+    (demoSongChecks() + demoLoopChecks() + pinAndLayoutChecks() + playerChecks() + youtubeGuideChecks() + stillPassChecks()).map { "gallery: " + $0 }
         + shellChecks().map { "shell: " + $0 }
 }
 
@@ -84,8 +84,8 @@ private func pinAndLayoutChecks() -> [String] {
     checks.check(runs == ["Kinetic type", "Motion scenes", "Phone screens"]
                  && styles.filter { $0.category == "Phone screens" }.allSatisfy(\.isPhoneScreen), "categories follow gallery order")
     // Sonic Studio shell geometry & Effects Store filters.
-    checks.check(StudioRoute.allCases.count == 7 && StudioLayout.railWidth == 216 && StudioLayout.inspectorWidth == 320,
-                 "studio: exposes 7 routes with 216px rail and 320px inspector")
+    checks.check(StudioRoute.allCases.count == 8 && StudioLayout.railWidth == 216 && StudioLayout.inspectorWidth == 320,
+                 "studio: exposes 8 routes with 216px rail and 320px inspector")
     checks.check(LyricStyle.money.capabilityBadges.contains("Artwork-reactive")
                  && LyricStyle.money.capabilityBadges.contains("Whole song")
                  && LyricStyle.map.capabilityBadges.contains("Map visuals")
@@ -97,7 +97,8 @@ private func pinAndLayoutChecks() -> [String] {
                  "studio: store search and capability filtering behave accurately")
     checks.check(Diagnostics.galleryViews.contains("discover") && Diagnostics.galleryViews.contains("library")
                  && Diagnostics.galleryViews.contains("lockscreen") && Diagnostics.galleryViews.contains("typography")
-                 && Diagnostics.galleryViews.contains("connections") && Diagnostics.galleryViews.contains("settings"),
+                 && Diagnostics.galleryViews.contains("connections") && Diagnostics.galleryViews.contains("youtube-guide")
+                 && Diagnostics.galleryViews.contains("settings"),
                  "studio: all routes are registered in Diagnostics.galleryViews")
     checks.check(Diagnostics.size(from: "1200x760") == CGSize(width: 1200, height: 760) && Diagnostics.size(from: "wide") == nil,
                  "render size parsing")
@@ -130,6 +131,66 @@ private func playerChecks() -> [String] {
                  && PlayerSteps.lyrics(tier: .wordLevel, isFetching: false).state == .done, "lyric status tells looking, found and none apart")
     checks.check(PlayerSteps.delayReadout(0) == "0 s" && PlayerSteps.delayReadout(3) == "+3 s" && PlayerSteps.delayReadout(-2) == "−2 s"
                  && PlayerSteps.offsetReadout(-0.0) == "0.00 s" && PlayerSteps.offsetReadout(0.25) == "+0.25 s", "timing readouts")
+    let ytStep = PlayerSteps.connection(player: .youtube, health: .notAsked, trackTitle: nil, otherIsSource: false)[1]
+    checks.check(ytStep.title == "Allow Chrome JavaScript (one-time)" && ytStep.fix == .checkNow
+                 && (ytStep.detail ?? "").contains("Allow JavaScript from Apple Events"),
+                 "youtube steps guide the one-time Chrome Apple Events JS toggle")
+    return checks.failures
+}
+
+private func youtubeGuideChecks() -> [String] {
+    var checks = Checks()
+    let notInstalled = YouTubeSetupVerifier.evaluate(.init(installed: false, running: false, automation: .unknown))
+    checks.check(notInstalled.overall == .blocked && notInstalled.checks[0].state == .fail && notInstalled.checks[1].state == .pending,
+                 "youtube guide: missing Chrome is blocked at step 1")
+
+    let closed = YouTubeSetupVerifier.evaluate(.init(installed: true, running: false, automation: .unknown))
+    checks.check(closed.overall == .actionNeeded && closed.checks[1].action == .openChrome && closed.checks[2].state == .pending,
+                 "youtube guide: closed Chrome offers Open Chrome")
+
+    let denied = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .denied))
+    checks.check(denied.overall == .blocked && denied.checks[2].state == .fail && denied.checks[2].action == .openAutomationSettings,
+                 "youtube guide: denied Automation (-1743) offers Open Settings")
+
+    let notAsked = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .notAsked))
+    checks.check(notAsked.overall == .actionNeeded && notAsked.checks[2].state == .warn && notAsked.checks[2].action == .askAutomation,
+                 "youtube guide: unasked Automation (-1744) offers Allow Permission")
+
+    let noWindows = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .allowed, windowCount: 0, chromeJS: .unknown))
+    checks.check(noWindows.overall == .actionNeeded && noWindows.checks[3].state == .warn && noWindows.checks[4].state == .pending,
+                 "youtube guide: 0 Chrome windows never falsely passes JS check")
+
+    let jsOff = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .allowed, windowCount: 1, chromeJS: .disabled, rawError: "12: JavaScript through AppleScript is turned off"))
+    checks.check(jsOff.overall == .blocked && jsOff.checks[3].state == .fail && jsOff.checks[3].action == .recheck,
+                 "youtube guide: Chrome JS disabled (error 12) blocks step 4")
+
+    let noTab = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .allowed, windowCount: 1, chromeJS: .enabled, hasYouTubeTab: false))
+    checks.check(noTab.overall == .actionNeeded && noTab.checks[4].state == .warn && noTab.checks[4].action == .openYouTubeMusic,
+                 "youtube guide: missing YouTube tab warns at step 5")
+
+    let shorts = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .allowed, windowCount: 1, chromeJS: .enabled, tabURL: "https://www.youtube.com/shorts/abc", hasYouTubeTab: true, isShorts: true))
+    checks.check(shorts.overall == .actionNeeded && shorts.checks[4].summary.contains("Shorts"),
+                 "youtube guide: Shorts URL is flagged as skipped")
+
+    let adPlaying = YouTubeSetupVerifier.evaluate(.init(installed: true, running: true, automation: .allowed, windowCount: 1, chromeJS: .enabled, tabURL: "https://www.youtube.com/watch?v=abc", hasYouTubeTab: true, isAdPlaying: true))
+    checks.check(adPlaying.overall == .actionNeeded && adPlaying.checks[4].summary.contains("ad"),
+                 "youtube guide: active ad is flagged as skipped")
+
+    let playing = YouTubeSetupVerifier.evaluate(.init(
+        installed: true, running: true, automation: .allowed, windowCount: 1, chromeJS: .enabled,
+        tabURL: "https://music.youtube.com/watch?v=abc", hasYouTubeTab: true,
+        trackTitle: "Midnight City", trackArtist: "M83", duration: 243, position: 61, isPlaying: true
+    ))
+    checks.check(playing.overall == .working && playing.passedCount == 5 && playing.checks[4].summary.contains("1:01 / 4:03"),
+                 "youtube guide: live playing track passes all 5 checks")
+
+    let paused = YouTubeSetupVerifier.evaluate(.init(
+        installed: true, running: true, automation: .allowed, windowCount: 1, chromeJS: .enabled,
+        tabURL: "https://music.youtube.com/watch?v=abc", hasYouTubeTab: true,
+        trackTitle: "Midnight City", trackArtist: "M83", duration: 243, position: 0, isPlaying: false
+    ))
+    checks.check(paused.overall == .ready && paused.passedCount == 5,
+                 "youtube guide: paused valid track reports ready")
     return checks.failures
 }
 

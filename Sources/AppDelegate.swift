@@ -98,7 +98,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlays.rebuild(locked: isLocked)
             }
             .store(in: &observers)
-        settings.$showWhenUnlocked.dropFirst().receive(on: DispatchQueue.main)
+        settings.$showWhenUnlocked.dropFirst()
+            .merge(with: settings.$ambientFullscreen.dropFirst())
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self.map { $0.overlays.applyVisibility(locked: $0.isLocked) } }
             .store(in: &observers)
         monitor.$track.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
@@ -138,7 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 overlays.applyVisibility(locked: isLocked)
             }
             .store(in: &observers)
-        monitor.$isPlaying.combineLatest(settings.$keepScreenAwake, settings.$showWhenUnlocked).receive(on: DispatchQueue.main)
+        monitor.$isPlaying
+            .combineLatest(settings.$keepScreenAwake, settings.$showWhenUnlocked, settings.$ambientFullscreen)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshScreenAwake() }
             .store(in: &observers)
 
@@ -191,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The display is only kept awake while lyrics can actually be seen.
     private func refreshScreenAwake() {
-        let lyricsVisible = isLocked || settings.showWhenUnlocked
+        let lyricsVisible = isLocked || settings.showWhenUnlocked || settings.ambientFullscreen
         screenAwake.update(playing: monitor.isPlaying && lyricsVisible, enabled: settings.keepScreenAwake)
     }
 
@@ -227,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Keep Screen Awake", #selector(toggleKeepAwake)))
         menu.addItem(item("Show When Unlocked", #selector(toggleShowWhenUnlocked)))
         menu.addItem(item("Album Cover Backdrop", #selector(toggleAlbumBackdrop)))
+        menu.addItem(item("Ambient Fullscreen", #selector(toggleAmbientFullscreen)))
         menu.addItem(.separator())
 
         // Extra Features submenu (always-accessible ON/OFF toggles for all 12 features)
@@ -332,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case #selector(toggleKeepAwake): menuItem.state = settings.keepScreenAwake ? .on : .off
             case #selector(toggleShowWhenUnlocked): menuItem.state = settings.showWhenUnlocked ? .on : .off
             case #selector(toggleAlbumBackdrop): menuItem.state = settings.albumBackdrop ? .on : .off
+            case #selector(toggleAmbientFullscreen): menuItem.state = settings.ambientFullscreen ? .on : .off
             case #selector(toggleMoveLyrics): menuItem.state = placement.isActive ? .on : .off
             case #selector(resetLyricsPosition): menuItem.isEnabled = settings.lyricOffset != .zero
             case #selector(runUpdater):
@@ -439,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleKeepAwake() { settings.keepScreenAwake.toggle() }
     @objc private func toggleShowWhenUnlocked() { settings.showWhenUnlocked.toggle() }
     @objc private func toggleAlbumBackdrop() { settings.albumBackdrop.toggle() }
+    @objc private func toggleAmbientFullscreen() { settings.ambientFullscreen.toggle() }
 
     @objc private func toggleExtraFeature(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let id = ExtraFeatureID(rawValue: raw) {

@@ -49,6 +49,23 @@ enum PlayerSteps {
     }
 
     private static func accessStep(_ player: Player, _ health: PlayerHealth) -> PlayerStep {
+        if player.isBrowser {
+            let title = "Allow Chrome JavaScript (one-time)"
+            switch health {
+            case .checking, .notInstalled, .closed:
+                return PlayerStep(number: 2, state: .later, title: title)
+            case .notAsked, .unverified:
+                return PlayerStep(number: 2, state: .next, title: title,
+                                  detail: "In Chrome's menu bar, click View › Developer › Allow JavaScript from Apple Events. No extension needed.",
+                                  fix: .checkNow)
+            case .denied:
+                return PlayerStep(number: 2, state: .blocked, title: title,
+                                  detail: "Switch on Google Chrome under Sonic in Privacy & Security › Automation.",
+                                  fix: .openSettings)
+            case .idle, .paused, .playing:
+                return PlayerStep(number: 2, state: .done, title: "Chrome is connected")
+            }
+        }
         let asking = "Let Sonic see what is playing"
         switch health {
         case .checking, .notInstalled, .closed:

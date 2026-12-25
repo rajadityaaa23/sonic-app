@@ -155,3 +155,56 @@ enum LyricsParsing {
         }
     }
 }
+
+/// Cleans noisy YouTube and YouTube Music titles/channels into track title + artist for lyric lookup.
+enum YouTubeMetadata {
+    private static let noisePatterns: [Regex<AnyRegexOutput>] = [
+        #"\s*\([^)]*(official|music video|lyric|lyrics|audio|visualizer|mv|m/v|4k|hd|full song|video)[^)]*\)"#,
+        #"\s*\[[^\]]*(official|music video|lyric|lyrics|audio|visualizer|mv|m/v|4k|hd|full song|video)[^\]]*\]"#,
+        #"\s*\|.*$"#,
+    ].map { try! Regex($0).ignoresCase() }
+
+    private static let channelSuffixes = [
+        #"\s*-\s*Topic$"#,
+        #"\s*Official$"#,
+        #"VEVO$"#,
+    ].map { try! Regex($0).ignoresCase() }
+
+    static func clean(rawTitle: String, artist: String?, channel: String?, site: String) -> (title: String, artist: String) {
+        let cleanedChannel = stripChannel(channel ?? "")
+        let cleanedArtist = stripChannel(artist ?? "")
+
+        // YouTube Music provides clean MediaSession title + artist directly.
+        if site.lowercased().contains("music.youtube.com"), !cleanedArtist.isEmpty {
+            return (stripNoise(rawTitle), cleanedArtist)
+        }
+
+        let strippedTitle = stripNoise(rawTitle)
+        for separator in [" - ", " – ", " — "] {
+            if let range = strippedTitle.range(of: separator) {
+                let left = strippedTitle[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+                let right = strippedTitle[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if !left.isEmpty, !right.isEmpty {
+                    let chosenArtist = (!cleanedArtist.isEmpty && cleanedArtist.lowercased() != cleanedChannel.lowercased())
+                        ? cleanedArtist : left
+                    return (right, chosenArtist)
+                }
+            }
+        }
+        return (strippedTitle, !cleanedArtist.isEmpty ? cleanedArtist : cleanedChannel)
+    }
+
+    private static func stripNoise(_ text: String) -> String {
+        let cleaned = noisePatterns.reduce(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            $0.replacing($1, with: "")
+        }
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func stripChannel(_ text: String) -> String {
+        let cleaned = channelSuffixes.reduce(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            $0.replacing($1, with: "")
+        }
+        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

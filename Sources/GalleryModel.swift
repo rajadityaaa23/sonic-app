@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Primary routes in Sonic Studio's left navigation rail.
 enum StudioRoute: String, CaseIterable, Identifiable {
-    case discover, library, lockScreen, typography, connections, extraFeatures, settings
+    case discover, library, lockScreen, typography, connections, youtubeGuide, extraFeatures, settings
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum StudioRoute: String, CaseIterable, Identifiable {
         case .lockScreen: return "Lock Screen"
         case .typography: return "Typography"
         case .connections: return "Connections"
+        case .youtubeGuide: return "YouTube Setup"
         case .extraFeatures: return "Extra Features"
         case .settings: return "Settings"
         }
@@ -26,6 +27,7 @@ enum StudioRoute: String, CaseIterable, Identifiable {
         case .lockScreen: return "Album backdrop, clocks & display rules"
         case .typography: return "Typeface, scale & colour sync"
         case .connections: return "Music players & lyric timing"
+        case .youtubeGuide: return "No-extension Chrome guide & live verification"
         case .extraFeatures: return "12 toggles for display, lyrics & smart controls"
         case .settings: return "Updates, shortcuts & about Sonic"
         }
@@ -38,6 +40,7 @@ enum StudioRoute: String, CaseIterable, Identifiable {
         case .lockScreen: return "lock.display"
         case .typography: return "textformat"
         case .connections: return "waveform.badge.mic"
+        case .youtubeGuide: return "checkmark.shield"
         case .extraFeatures: return "wand.and.stars"
         case .settings: return "gearshape"
         }
@@ -113,7 +116,7 @@ enum StoreCategory: String, CaseIterable, Identifiable {
 
 /// The window's legacy menu identifiers (retained for compatibility with panel helpers and self-checks).
 enum GalleryMenu: String, CaseIterable {
-    case size, font, clock, lockScreen, aesthetics, spotify, music, settings, about
+    case size, font, clock, lockScreen, aesthetics, spotify, music, youtube, settings, about
 
     /// The lyric settings in the bar at the bottom centre; the players and Settings sit at the top right.
     static let lyricSettings: [GalleryMenu] = [.size, .font, .clock, .lockScreen, .aesthetics]
@@ -121,7 +124,13 @@ enum GalleryMenu: String, CaseIterable {
     /// Unfolds above its button in the bottom bar; every other panel opens at the top right.
     var hangsFromBottomBar: Bool { Self.lyricSettings.contains(self) }
 
-    init(player: Player) { self = player == .spotify ? .spotify : .music }
+    init(player: Player) {
+        switch player {
+        case .spotify: self = .spotify
+        case .music: self = .music
+        case .youtube: self = .youtube
+        }
+    }
 
     var title: String {
         switch self {
@@ -132,6 +141,7 @@ enum GalleryMenu: String, CaseIterable {
         case .aesthetics: return "Aesthetics"
         case .spotify: return Player.spotify.displayName
         case .music: return Player.music.displayName
+        case .youtube: return Player.youtube.displayName
         case .settings: return "Settings"
         case .about: return "About Sonic"
         }
@@ -141,6 +151,7 @@ enum GalleryMenu: String, CaseIterable {
         switch self {
         case .spotify: return .spotify
         case .music: return .music
+        case .youtube: return .youtube
         default: return nil
         }
     }

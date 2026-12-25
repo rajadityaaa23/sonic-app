@@ -143,7 +143,7 @@ final class OverlayController {
 
     func applyVisibility(locked: Bool) {
         for (id, window) in windows {
-            guard locked || settings.showWhenUnlocked, id != yieldingDisplay else {
+            guard locked || settings.showWhenUnlocked || settings.ambientFullscreen, id != yieldingDisplay else {
                 window.orderOut(nil)
                 toggleWindows[id]?.orderOut(nil)
                 continue
