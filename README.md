@@ -166,7 +166,7 @@ Download prebuilt releases directly from **[GitHub Releases](https://github.com/
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
 | **macOS 15+ (Apple Silicon)** | **[Download `Sonic-macOS.dmg`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg)** | Drag `Sonic.app` into `Applications`. First launch: right-click → Open or **System Settings → Privacy & Security → Open Anyway**. |
-| **Windows 10/11 (x64)** | **[Download `Sonic-Windows-x64.exe`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Windows-x64.exe)** | Standalone native Rust + Win32 + Direct2D lyrics overlay with SMTC detection, LRCLIB synced lyrics, blurred album backdrop, and system tray controls. First launch: SmartScreen → **More info → Run anyway**. |
+| **Windows 10/11 (x64)** | **[Download `Sonic-Windows-x64.exe`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Windows-x64.exe)** | Standalone native Rust + Win32 + Direct2D lyrics overlay with SMTC detection, LRCLIB synced lyrics, blurred album backdrop, and system tray controls. See [Code signing policy](#code-signing-policy). *(Current releases are unsigned: SmartScreen → **More info → Run anyway**.)* |
 | **Both Devices (Install Guide)** | **[Download `Sonic-Install-Guide.zip`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Install-Guide.zip)** | Zip archive containing full step-by-step installation instructions for both macOS and Windows ([`docs/INSTALL.md`](docs/INSTALL.md)). |
 
 ### macOS (15+)
@@ -202,6 +202,11 @@ cargo build --release
 ```
 
 > **Note:** On Windows, the secure `Winlogon` lock-screen desktop isolates system UI from third-party windows. Sonic for Windows runs as a click-through always-on-top desktop overlay.
+
+### Uninstallation
+
+- **macOS:** Quit **Sonic** from the menu bar and move `Sonic.app` from **Applications** to the Trash.
+- **Windows:** Right-click the **Sonic** system tray icon → **Quit**, then delete `Sonic-Windows-x64.exe` (and optionally remove `%LOCALAPPDATA%\Sonic\` to clear saved preferences and logs).
 
 ---
 
@@ -262,6 +267,30 @@ rm -f /tmp/sonic-dmg-bg /tmp/dmg-bg.png /tmp/dmg-bg@2x.png
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Deep dive into the macOS SwiftUI engine, lock-screen rendering, lyrics pipeline, artwork colour sync, and Windows Rust companion.
 - **[windows/README.md](windows/README.md)** — Build instructions and design goals for Sonic on Windows.
 - **[CHANGELOG.md](CHANGELOG.md)** — Release history and changelog.
+
+---
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). *(Application pending; current releases are unsigned.)*
+
+### Team roles
+
+- Committers and reviewers: [rajadityaaa23](https://github.com/rajadityaaa23) (sole maintainer)
+- Approvers: [rajadityaaa23](https://github.com/rajadityaaa23)
+
+### Privacy policy
+
+Sonic has no user accounts, no cookies, no analytics, and no telemetry. All lyric animations, album-cover processing, and clock rendering run locally on your device. Sonic only makes the following outbound HTTPS requests to provide core functionality:
+
+- **Windows (`windows/src/`):**
+  - **LRCLIB** (`https://lrclib.net/`) — sends the current track's title, artist, and duration to `/api/get` and `/api/search` to fetch time-synced lyrics.
+  - **GitHub Releases API** (`https://api.github.com/`) — checks for newer releases of `rajadityaaa23/sonic-app`.
+- **macOS (`Sources/`):**
+  - **NetEase Cloud Music** (`https://music.163.com/`) — sends the current track's title, artist, and duration to `/api/search/get` and `/api/song/lyric/v1` to fetch time-synced lyrics.
+  - **LRCLIB** (`https://lrclib.net/`) — fallback lyric search (`/api/search`) using the current track's title, artist, and duration.
+  - **Player-provided album artwork URLs (HTTPS only)** — fetched via an ephemeral `URLSession` (e.g., Spotify CDN hosts) to extract palette colours and render the blurred backdrop.
+  - **GitHub Releases** (`https://github.com/rajadityaaa23/sonic-app/releases/latest/download/appcast.xml`) — checked by Sparkle for app updates.
 
 ---
 
