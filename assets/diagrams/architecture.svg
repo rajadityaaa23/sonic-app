@@ -108,7 +108,7 @@
   <text x="766" y="308" class="bl">each a pure function of</text>
   <text x="766" y="325" class="bl">its context: no view state</text>
   <rect x="766" y="338" width="178" height="30" rx="15" fill="#4A2B52"/>
-  <text x="855" y="358" class="chip" text-anchor="middle">Kinetic type · 8</text>
+  <text x="855" y="358" class="chip" text-anchor="middle">Kinetic type · 9</text>
   <rect x="766" y="374" width="178" height="30" rx="15" fill="#4A2B52"/>
   <text x="855" y="394" class="chip" text-anchor="middle">Motion scenes · 9</text>
   <rect x="766" y="410" width="178" height="30" rx="15" fill="#4A2B52"/>
@@ -151,8 +151,8 @@
   <rect x="228" y="546" width="174" height="92" rx="14" fill="#17162A" stroke="#4A2B52" stroke-width="1.5"/>
   <text x="242" y="572" class="bt">AppSettings</text>
   <text x="242" y="593" class="bl">UserDefaults; style,</text>
-  <text x="242" y="610" class="bl">Size, font, colours,</text>
-  <text x="242" y="627" class="bl">Favourites</text>
+  <text x="242" y="610" class="bl">size, font, colours,</text>
+  <text x="242" y="627" class="bl">favourites</text>
 
   <rect x="416" y="546" width="174" height="92" rx="14" fill="#17162A" stroke="#4A2B52" stroke-width="1.5"/>
   <text x="430" y="572" class="bt">LyricPlacement</text>

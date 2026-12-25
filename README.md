@@ -175,7 +175,7 @@ Download prebuilt releases directly from **[GitHub Releases](https://github.com/
 
 ```bash
 git clone https://github.com/rajadityaaa23/sonic-app.git
-cd Sonic
+cd sonic-app
 ./build.sh
 open build/Sonic.app
 ```

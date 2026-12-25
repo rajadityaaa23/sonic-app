@@ -50,7 +50,7 @@ When prompted, allow **Sonic** to control **Spotify** and/or **Apple Music** und
 
 ```bash
 git clone https://github.com/rajadityaaa23/sonic-app.git
-cd Sonic
+cd sonic-app
 ./build.sh
 open build/Sonic.app
 ```
@@ -96,7 +96,7 @@ Requires Rust (`https://rustup.rs`):
 
 ```powershell
 git clone https://github.com/rajadityaaa23/sonic-app.git
-cd Sonic\windows
+cd sonic-app\windows
 cargo test --release
 cargo build --release --target x86_64-pc-windows-msvc
 .\target\x86_64-pc-windows-msvc\release\sonic.exe --self-check

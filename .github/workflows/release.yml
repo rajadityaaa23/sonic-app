@@ -167,8 +167,6 @@ jobs:
           import sys, textwrap
           version, dmg_name = sys.argv[1], sys.argv[2]
           notes = textwrap.dedent(f"""\
-          ## Sonic {version}
-
           ### Downloads
 
           | Platform | File | Description |
