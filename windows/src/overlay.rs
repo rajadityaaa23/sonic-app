@@ -1,0 +1,1193 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
+    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
+    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_WRAP,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
+    MonitorFromPoint, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadIconW, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UpdateLayeredWindow, HWND_TOPMOST, IDI_APPLICATION, MF_CHECKED,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP,
+    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+use crate::config::AppConfig;
+use crate::lyrics::{self, LyricLine};
+use crate::media::{smtc, LyricsUpdate, MediaSnapshot, TrackInfo};
+
+const WM_APP_MEDIA_UPDATE: u32 = WM_APP + 1;
+const WM_APP_TRAY: u32 = WM_APP + 2;
+
+const TIMER_FRAME: usize = 1;
+const TIMER_IDLE_FADE: usize = 2;
+
+const FRAME_INTERVAL_MS: u32 = 33; // ~30 fps only while actively playing or fading
+const TRAY_ICON_ID: u32 = 1;
+
+const MENU_TOGGLE_VISIBLE: usize = 1001;
+const MENU_TOGGLE_FULLSCREEN: usize = 1002;
+const MENU_TOGGLE_BACKDROP: usize = 1003;
+const MENU_RESET_POSITION: usize = 1004;
+const MENU_QUIT: usize = 1005;
+
+const CARD_RADIUS: f32 = 24.0;
+
+struct DibSurface {
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    old_obj: HGDIOBJ,
+    width: i32,
+    height: i32,
+}
+
+impl DibSurface {
+    unsafe fn new(screen_dc: HDC, width: i32, height: i32) -> Result<Self> {
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height produces a top-down 32-bit DIB matching Direct2D layout.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = core::ptr::null_mut();
+        let bitmap = CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let old_obj = SelectObject(mem_dc, bitmap);
+        Ok(Self {
+            mem_dc,
+            bitmap,
+            old_obj,
+            width,
+            height,
+        })
+    }
+}
+
+impl Drop for DibSurface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_invalid() {
+                if !self.old_obj.is_invalid() {
+                    let _ = SelectObject(self.mem_dc, self.old_obj);
+                }
+                if !self.bitmap.is_invalid() {
+                    let _ = DeleteObject(self.bitmap);
+                }
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
+}
+
+struct BackdropImage {
+    width: usize,
+    height: usize,
+    bgra: Vec<u8>,
+    bitmap: Option<ID2D1Bitmap>,
+}
+
+struct AppState {
+    hwnd: HWND,
+    config: AppConfig,
+    visible: bool,
+    fullscreen: bool,
+
+    // Placement
+    win_x: i32,
+    win_y: i32,
+    win_w: i32,
+    win_h: i32,
+
+    // Media & lyrics state
+    track: Option<TrackInfo>,
+    lines: Vec<LyricLine>,
+    lyrics_none_found: bool,
+
+    // Animation & power state
+    overlay_alpha: f32,
+    target_alpha: f32,
+    backdrop_fade: f32,
+    frame_timer_active: bool,
+    idle_timer_active: bool,
+    last_frame_time: Instant,
+
+    // Incoming worker queue
+    queue: Arc<Mutex<VecDeque<MediaSnapshot>>>,
+
+    // Direct2D / DirectWrite / GDI resources
+    _d2d_factory: ID2D1Factory,
+    _dwrite_factory: IDWriteFactory,
+    rt: ID2D1DCRenderTarget,
+    surface: DibSurface,
+    fmt_active: IDWriteTextFormat,
+    fmt_side: IDWriteTextFormat,
+    fmt_meta: IDWriteTextFormat,
+
+    // Current & previous blurred backdrops (for smooth crossfade)
+    source_artwork: Option<(usize, usize, Vec<u8>)>,
+    current_backdrop: Option<BackdropImage>,
+    prev_backdrop: Option<BackdropImage>,
+}
+
+thread_local! {
+    static APP_STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+}
+
+fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r, g, b, a }
+}
+
+fn rect_f(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+fn compute_overlay_rect(pt: POINT, fullscreen: bool) -> (i32, i32, i32, i32) {
+    unsafe {
+        let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO {
+            cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let (work, full) = if GetMonitorInfoW(monitor, &mut mi).as_bool() {
+            (mi.rcWork, mi.rcMonitor)
+        } else {
+            let r = RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            };
+            (r, r)
+        };
+        if fullscreen {
+            let w = (full.right - full.left).max(400);
+            let h = (full.bottom - full.top).max(300);
+            return (full.left, full.top, w, h);
+        }
+        let work_w = (work.right - work.left).max(400);
+        let work_h = (work.bottom - work.top).max(300);
+
+        let w = (work_w - 64).clamp(480, 960);
+        let h = (work_h / 5).clamp(176, 232);
+        let x = work.left + (work_w - w) / 2;
+        let y = work.bottom - h - 28;
+        (x, y, w, h)
+    }
+}
+
+/// Applies anti-aliased rounded-corner masking directly to a premultiplied BGRA bitmap
+/// (cover-scaled to match card aspect ratio) so Direct2D can draw rounded blurred covers
+/// without `PushLayer` overhead.
+fn prepare_rounded_backdrop_bgra(
+    src_w: usize,
+    src_h: usize,
+    src_bgra: &[u8],
+    card_w: i32,
+    card_h: i32,
+    radius_px: f32,
+) -> (usize, usize, Vec<u8>) {
+    let dst_w = (card_w.max(64) as usize).min(512);
+    let aspect = (card_h as f32 / card_w.max(1) as f32).clamp(0.15, 2.0);
+    let dst_h = ((dst_w as f32 * aspect).round() as usize).max(32);
+
+    let src_aspect = src_w as f32 / src_h.max(1) as f32;
+    let dst_aspect = dst_w as f32 / dst_h.max(1) as f32;
+
+    // Cover-crop rectangle inside source image.
+    let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > dst_aspect {
+        let cw = (src_h as f32 * dst_aspect).min(src_w as f32);
+        ((src_w as f32 - cw) * 0.5, 0.0, cw, src_h as f32)
+    } else {
+        let ch = (src_w as f32 / dst_aspect).min(src_h as f32);
+        (0.0, (src_h as f32 - ch) * 0.5, src_w as f32, ch)
+    };
+
+    let scale = dst_w as f32 / card_w.max(1) as f32;
+    let r = (radius_px * scale).clamp(0.0, (dst_w.min(dst_h) as f32) * 0.5);
+    let half_w = dst_w as f32 * 0.5;
+    let half_h = dst_h as f32 * 0.5;
+
+    let mut out = vec![0u8; dst_w * dst_h * 4];
+    for y in 0..dst_h {
+        let py = y as f32 + 0.5;
+        let sy = (crop_y + (py / dst_h as f32) * crop_h)
+            .clamp(0.0, (src_h.saturating_sub(1)) as f32);
+        let y0 = sy.floor() as usize;
+        let y1 = (y0 + 1).min(src_h.saturating_sub(1));
+        let wy = sy - y0 as f32;
+
+        let dy_sdf = (py - half_h).abs() - (half_h - r);
+        for x in 0..dst_w {
+            let px = x as f32 + 0.5;
+            let dx_sdf = (px - half_w).abs() - (half_w - r);
+            let outside_x = dx_sdf.max(0.0);
+            let outside_y = dy_sdf.max(0.0);
+            let inside = dx_sdf.max(dy_sdf).min(0.0);
+            let sdf = (outside_x * outside_x + outside_y * outside_y).sqrt() + inside - r;
+            let mask = (0.5 - sdf).clamp(0.0, 1.0);
+
+            let di = (y * dst_w + x) * 4;
+            if mask <= 0.001 {
+                continue;
+            }
+
+            let sx = (crop_x + (px / dst_w as f32) * crop_w)
+                .clamp(0.0, (src_w.saturating_sub(1)) as f32);
+            let x0 = sx.floor() as usize;
+            let x1 = (x0 + 1).min(src_w.saturating_sub(1));
+            let wx = sx - x0 as f32;
+
+            for c in 0..4 {
+                let p00 = src_bgra[(y0 * src_w + x0) * 4 + c] as f32;
+                let p10 = src_bgra[(y0 * src_w + x1) * 4 + c] as f32;
+                let p01 = src_bgra[(y1 * src_w + x0) * 4 + c] as f32;
+                let p11 = src_bgra[(y1 * src_w + x1) * 4 + c] as f32;
+                let top = p00 + (p10 - p00) * wx;
+                let bot = p01 + (p11 - p01) * wx;
+                let v = top + (bot - top) * wy;
+                out[di + c] = (v * mask).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    (dst_w, dst_h, out)
+}
+
+impl AppState {
+    unsafe fn upload_bitmap(&self, img: &mut BackdropImage) {
+        if img.bitmap.is_some() || img.width == 0 || img.height == 0 {
+            return;
+        }
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U {
+            width: img.width as u32,
+            height: img.height as u32,
+        };
+        let pitch = (img.width * 4) as u32;
+        if let Ok(bmp) = self
+            .rt
+            .CreateBitmap(size, Some(img.bgra.as_ptr().cast()), pitch, &props)
+        {
+            img.bitmap = Some(bmp);
+        }
+    }
+
+    unsafe fn apply_snapshot(&mut self, snap: MediaSnapshot) {
+        let was_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
+        self.track = snap.track;
+        let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
+
+        if snap.artwork_changed {
+            self.prev_backdrop = self.current_backdrop.take();
+            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS };
+            self.source_artwork = snap.artwork_bgra;
+            self.current_backdrop = self.source_artwork.as_ref().map(|(w, h, bgra)| {
+                let (rw, rh, rounded) =
+                    prepare_rounded_backdrop_bgra(*w, *h, bgra, self.win_w, self.win_h, radius);
+                BackdropImage {
+                    width: rw,
+                    height: rh,
+                    bgra: rounded,
+                    bitmap: None,
+                }
+            });
+            self.backdrop_fade = if self.config.reduce_motion { 1.0 } else { 0.0 };
+        }
+
+        match snap.lyrics_update {
+            LyricsUpdate::Unchanged => {}
+            LyricsUpdate::Loaded(lines) => {
+                self.lines = lines;
+                self.lyrics_none_found = false;
+            }
+            LyricsUpdate::NoneFound => {
+                self.lines.clear();
+                self.lyrics_none_found = true;
+            }
+        }
+
+        if self.track.is_none() {
+            self.target_alpha = 0.0;
+            self.kill_idle_timer();
+            self.ensure_frame_timer();
+        } else if is_playing {
+            self.kill_idle_timer();
+            if self.visible {
+                self.target_alpha = 1.0;
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                self.ensure_frame_timer();
+            }
+        } else if was_playing && !is_playing {
+            self.start_idle_timer();
+            if self.visible {
+                self.render();
+            }
+        } else if self.visible && self.overlay_alpha > 0.01 {
+            self.render();
+        }
+
+        self.sync_timers_with_state();
+    }
+
+    unsafe fn ensure_frame_timer(&mut self) {
+        if !self.frame_timer_active && self.visible {
+            let _ = SetTimer(self.hwnd, TIMER_FRAME, FRAME_INTERVAL_MS, None);
+            self.frame_timer_active = true;
+            self.last_frame_time = Instant::now();
+        }
+    }
+
+    unsafe fn kill_frame_timer(&mut self) {
+        if self.frame_timer_active {
+            let _ = KillTimer(self.hwnd, TIMER_FRAME);
+            self.frame_timer_active = false;
+        }
+    }
+
+    unsafe fn start_idle_timer(&mut self) {
+        self.kill_idle_timer();
+        let ms = (self.config.idle_fade_seconds.max(0.5) * 1000.0) as u32;
+        let _ = SetTimer(self.hwnd, TIMER_IDLE_FADE, ms, None);
+        self.idle_timer_active = true;
+    }
+
+    unsafe fn kill_idle_timer(&mut self) {
+        if self.idle_timer_active {
+            let _ = KillTimer(self.hwnd, TIMER_IDLE_FADE);
+            self.idle_timer_active = false;
+        }
+    }
+
+    unsafe fn sync_timers_with_state(&mut self) {
+        if !self.visible {
+            self.kill_frame_timer();
+            self.kill_idle_timer();
+            return;
+        }
+        let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
+        let animating_alpha = (self.overlay_alpha - self.target_alpha).abs() > 0.005;
+        let animating_backdrop = self.backdrop_fade < 0.999;
+
+        if is_playing || animating_alpha || animating_backdrop {
+            self.ensure_frame_timer();
+        } else {
+            self.kill_frame_timer();
+            if self.overlay_alpha <= 0.005 {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    unsafe fn on_frame_tick(&mut self) {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_frame_time)
+            .as_secs_f32()
+            .clamp(0.0, 0.25);
+        self.last_frame_time = now;
+
+        let alpha_speed = if self.config.reduce_motion { 10.0 } else { 4.2 };
+        if self.overlay_alpha < self.target_alpha {
+            self.overlay_alpha = (self.overlay_alpha + dt * alpha_speed).min(self.target_alpha);
+        } else if self.overlay_alpha > self.target_alpha {
+            self.overlay_alpha = (self.overlay_alpha - dt * alpha_speed).max(self.target_alpha);
+        }
+
+        if self.backdrop_fade < 1.0 {
+            let fade_speed = if self.config.reduce_motion { 10.0 } else { 2.4 };
+            self.backdrop_fade = (self.backdrop_fade + dt * fade_speed).min(1.0);
+            if self.backdrop_fade >= 1.0 {
+                self.prev_backdrop = None;
+            }
+        }
+
+        self.render();
+        self.sync_timers_with_state();
+    }
+
+    unsafe fn reset_position(&mut self) {
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let (x, y, w, h) = compute_overlay_rect(cursor, self.fullscreen);
+
+        let size_changed = w != self.win_w || h != self.win_h;
+        if size_changed {
+            let screen_dc = GetDC(None);
+            let new_surface = DibSurface::new(screen_dc, w, h);
+            let _ = ReleaseDC(None, screen_dc);
+            let Ok(new_surface) = new_surface else {
+                return;
+            };
+            self.surface = new_surface;
+        }
+
+        self.win_x = x;
+        self.win_y = y;
+        self.win_w = w;
+        self.win_h = h;
+
+        if size_changed {
+            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS };
+            self.prev_backdrop = None;
+            self.backdrop_fade = 1.0;
+            self.current_backdrop = self.source_artwork.as_ref().map(|(sw, sh, bgra)| {
+                let (rw, rh, prepared) =
+                    prepare_rounded_backdrop_bgra(*sw, *sh, bgra, w, h, radius);
+                BackdropImage {
+                    width: rw,
+                    height: rh,
+                    bgra: prepared,
+                    bitmap: None,
+                }
+            });
+        }
+
+        let _ = SetWindowPos(
+            self.hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            w,
+            h,
+            SWP_NOACTIVATE | if self.visible { SWP_SHOWWINDOW } else { Default::default() },
+        );
+        if self.visible {
+            self.render();
+        }
+    }
+
+    unsafe fn render(&mut self) {
+        let bind_rect = RECT {
+            left: 0,
+            top: 0,
+            right: self.win_w,
+            bottom: self.win_h,
+        };
+        if self.rt.BindDC(self.surface.mem_dc, &bind_rect).is_err() {
+            return;
+        }
+
+        let w = self.win_w as f32;
+        let h = self.win_h as f32;
+        let alpha = self.overlay_alpha.clamp(0.0, 1.0);
+
+        self.rt.BeginDraw();
+        self.rt.Clear(Some(&color(0.0, 0.0, 0.0, 0.0)));
+
+        if alpha > 0.005 {
+            let (card_rect, radius) = if self.fullscreen {
+                (rect_f(0.0, 0.0, w, h), 0.0)
+            } else {
+                (rect_f(1.0, 1.0, w - 1.0, h - 1.0), CARD_RADIUS)
+            };
+            let rounded = D2D1_ROUNDED_RECT {
+                rect: card_rect,
+                radiusX: radius,
+                radiusY: radius,
+            };
+
+            // 1. Base translucent Obsidian card
+            if let Ok(bg_brush) = self
+                .rt
+                .CreateSolidColorBrush(&color(0.06, 0.06, 0.11, 0.72 * alpha), None)
+            {
+                self.rt.FillRoundedRectangle(&rounded, &bg_brush);
+            }
+
+            // 2. Blurred album-cover backdrop (with crossfade)
+            if self.config.album_backdrop {
+                let bmp_opacity = (self.config.backdrop_opacity * 1.45).clamp(0.0, 0.92) * alpha;
+                if self.backdrop_fade < 1.0 {
+                    if let Some(mut prev) = self.prev_backdrop.take() {
+                        self.upload_bitmap(&mut prev);
+                        if let Some(ref bmp) = prev.bitmap {
+                            self.rt.DrawBitmap(
+                                bmp,
+                                Some(&card_rect),
+                                bmp_opacity * (1.0 - self.backdrop_fade),
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                                None,
+                            );
+                        }
+                        self.prev_backdrop = Some(prev);
+                    }
+                }
+                if let Some(mut cur) = self.current_backdrop.take() {
+                    self.upload_bitmap(&mut cur);
+                    if let Some(ref bmp) = cur.bitmap {
+                        self.rt.DrawBitmap(
+                            bmp,
+                            Some(&card_rect),
+                            bmp_opacity * self.backdrop_fade,
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                            None,
+                        );
+                    }
+                    self.current_backdrop = Some(cur);
+                }
+            }
+
+            // 3. Soft dark scrim + vertical fog gradient for crisp lyric legibility
+            let fog_stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color(0.06, 0.07, 0.13, 0.56 * alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.5,
+                    color: color(0.05, 0.05, 0.10, 0.36 * alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color(0.04, 0.04, 0.09, 0.62 * alpha),
+                },
+            ];
+            if let Ok(stops) = self.rt.CreateGradientStopCollection(
+                &fog_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                    endPoint: D2D_POINT_2F { x: 0.0, y: h },
+                };
+                if let Ok(brush) = self.rt.CreateLinearGradientBrush(&props, None, &stops) {
+                    self.rt.FillRoundedRectangle(&rounded, &brush);
+                }
+            }
+
+            // 4. Subtle misty radial highlight wisps
+            let mist_stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color(0.86, 0.90, 1.0, 0.14 * alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color(0.86, 0.90, 1.0, 0.0),
+                },
+            ];
+            if let Ok(stops) = self.rt.CreateGradientStopCollection(
+                &mist_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: D2D_POINT_2F {
+                        x: w * 0.25,
+                        y: h * 0.2,
+                    },
+                    gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                    radiusX: w * 0.42,
+                    radiusY: h * 0.85,
+                };
+                if let Ok(brush) = self.rt.CreateRadialGradientBrush(&props, None, &stops) {
+                    self.rt.FillRoundedRectangle(&rounded, &brush);
+                }
+            }
+
+            // 5. Hairline frosted glass border (desktop overlay mode only)
+            if !self.fullscreen {
+                if let Ok(border_brush) = self
+                    .rt
+                    .CreateSolidColorBrush(&color(1.0, 1.0, 1.0, 0.18 * alpha), None)
+                {
+                    self.rt.DrawRoundedRectangle(&rounded, &border_brush, 1.2, None);
+                }
+            }
+
+            // 6. Lyrics & track metadata text
+            self.render_text(w, h, alpha);
+        }
+
+        let _ = self.rt.EndDraw(None, None);
+
+        // Present via UpdateLayeredWindow (ULW_ALPHA)
+        let screen_dc = GetDC(None);
+        let dst_pt = POINT {
+            x: self.win_x,
+            y: self.win_y,
+        };
+        let src_pt = POINT { x: 0, y: 0 };
+        let size = SIZE {
+            cx: self.win_w,
+            cy: self.win_h,
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let _ = UpdateLayeredWindow(
+            self.hwnd,
+            screen_dc,
+            Some(&dst_pt),
+            Some(&size),
+            self.surface.mem_dc,
+            Some(&src_pt),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        );
+        let _ = ReleaseDC(None, screen_dc);
+    }
+
+    unsafe fn render_text(&self, w: f32, h: f32, alpha: f32) {
+        let Some(ref track) = self.track else {
+            return;
+        };
+        let pad_x = 34.0;
+
+        let pos = track.extrapolated_position(Instant::now());
+        let active_idx = lyrics::active_line_index(&self.lines, pos);
+
+        let Ok(brush_white) = self
+            .rt
+            .CreateSolidColorBrush(&color(0.97, 0.98, 1.0, 0.98 * alpha), None)
+        else {
+            return;
+        };
+        let Ok(brush_dim) = self
+            .rt
+            .CreateSolidColorBrush(&color(0.84, 0.87, 0.95, 0.56 * alpha), None)
+        else {
+            return;
+        };
+        let Ok(brush_meta) = self
+            .rt
+            .CreateSolidColorBrush(&color(0.82, 0.85, 0.94, 0.52 * alpha), None)
+        else {
+            return;
+        };
+        let Ok(brush_shadow) = self
+            .rt
+            .CreateSolidColorBrush(&color(0.0, 0.0, 0.0, 0.45 * alpha), None)
+        else {
+            return;
+        };
+
+        // Top subtle track / artist eyebrow
+        let meta = if track.artist.trim().is_empty() {
+            track.title.clone()
+        } else {
+            format!("{}  •  {}", track.title, track.artist)
+        };
+        let meta_w = to_wide(&meta);
+        self.rt.DrawText(
+            &meta_w,
+            &self.fmt_meta,
+            &rect_f(pad_x, 12.0, w - pad_x, 34.0),
+            &brush_meta,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+
+        if self.lines.is_empty() {
+            // Centered track title + artist fallback (instrumental / no synced lyrics / loading)
+            let title_w = to_wide(&track.title);
+            let title_rect = rect_f(pad_x, h * 0.30, w - pad_x, h * 0.66);
+            self.rt.DrawText(
+                &title_w,
+                &self.fmt_active,
+                &rect_f(
+                    title_rect.left + 1.5,
+                    title_rect.top + 1.5,
+                    title_rect.right + 1.5,
+                    title_rect.bottom + 1.5,
+                ),
+                &brush_shadow,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            self.rt.DrawText(
+                &title_w,
+                &self.fmt_active,
+                &title_rect,
+                &brush_white,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+
+            let sub = if self.lyrics_none_found {
+                track.artist.as_str()
+            } else {
+                "Fetching synced lyrics…"
+            };
+            if !sub.is_empty() {
+                let sub_w = to_wide(sub);
+                self.rt.DrawText(
+                    &sub_w,
+                    &self.fmt_side,
+                    &rect_f(pad_x, h * 0.64, w - pad_x, h - 18.0),
+                    &brush_dim,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+            return;
+        }
+
+        let (prev_text, cur_text, next_text) = match active_idx {
+            None => (
+                None,
+                Some(self.lines[0].text.as_str()),
+                self.lines.get(1).map(|l| l.text.as_str()),
+            ),
+            Some(i) => (
+                i.checked_sub(1).and_then(|pi| self.lines.get(pi)).map(|l| l.text.as_str()),
+                Some(self.lines[i].text.as_str()),
+                self.lines.get(i + 1).map(|l| l.text.as_str()),
+            ),
+        };
+
+        if let Some(prev) = prev_text {
+            let pw = to_wide(prev);
+            self.rt.DrawText(
+                &pw,
+                &self.fmt_side,
+                &rect_f(pad_x, 38.0, w - pad_x, h * 0.38),
+                &brush_dim,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+
+        if let Some(cur) = cur_text {
+            let cw = to_wide(cur);
+            let cur_rect = rect_f(pad_x, h * 0.33, w - pad_x, h * 0.72);
+            self.rt.DrawText(
+                &cw,
+                &self.fmt_active,
+                &rect_f(
+                    cur_rect.left + 1.5,
+                    cur_rect.top + 1.5,
+                    cur_rect.right + 1.5,
+                    cur_rect.bottom + 1.5,
+                ),
+                &brush_shadow,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            self.rt.DrawText(
+                &cw,
+                &self.fmt_active,
+                &cur_rect,
+                &brush_white,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+
+        if let Some(next) = next_text {
+            let nw = to_wide(next);
+            self.rt.DrawText(
+                &nw,
+                &self.fmt_side,
+                &rect_f(pad_x, h * 0.68, w - pad_x, h - 14.0),
+                &brush_dim,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+}
+
+unsafe fn create_text_format(
+    factory: &IDWriteFactory,
+    size: f32,
+    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+) -> Result<IDWriteTextFormat> {
+    let fmt = factory.CreateTextFormat(
+        w!("Segoe UI"),
+        None,
+        weight,
+        DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        size,
+        w!("en-us"),
+    )?;
+    let _ = fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    Ok(fmt)
+}
+
+unsafe fn add_tray_icon(hwnd: HWND) {
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: core::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: WM_APP_TRAY,
+        hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+        ..Default::default()
+    };
+    let tip: Vec<u16> = "Sonic — Synced Lyrics".encode_utf16().collect();
+    let copy_len = tip.len().min(nid.szTip.len() - 1);
+    nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+unsafe fn remove_tray_icon(hwnd: HWND) {
+    let nid = NOTIFYICONDATAW {
+        cbSize: core::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    };
+    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+unsafe fn show_tray_menu(hwnd: HWND, visible: bool, fullscreen: bool, backdrop_on: bool) {
+    let Ok(menu) = CreatePopupMenu() else {
+        return;
+    };
+
+    let vis_label = if visible {
+        w!("Hide Overlay")
+    } else {
+        w!("Show Overlay")
+    };
+    let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE_VISIBLE, vis_label);
+
+    let fs_flags = MF_STRING | if fullscreen { MF_CHECKED } else { MF_UNCHECKED };
+    let _ = AppendMenuW(menu, fs_flags, MENU_TOGGLE_FULLSCREEN, w!("Ambient Fullscreen"));
+
+    let bg_flags = MF_STRING | if backdrop_on { MF_CHECKED } else { MF_UNCHECKED };
+    let _ = AppendMenuW(menu, bg_flags, MENU_TOGGLE_BACKDROP, w!("Album Cover Backdrop"));
+
+    let _ = AppendMenuW(menu, MF_STRING, MENU_RESET_POSITION, w!("Reset Position"));
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit"));
+
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    // Required by Win32 so clicking outside the menu dismisses it cleanly.
+    let _ = SetForegroundWindow(hwnd);
+    let _ = TrackPopupMenu(
+        menu,
+        TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        None,
+    );
+    let _ = DestroyMenu(menu);
+}
+
+extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_APP_MEDIA_UPDATE => {
+                APP_STATE.with(|cell| {
+                    if let Some(state) = cell.borrow_mut().as_mut() {
+                        let drained: Vec<MediaSnapshot> = match state.queue.lock() {
+                            Ok(mut q) => q.drain(..).collect(),
+                            Err(_) => Vec::new(),
+                        };
+                        for snap in drained {
+                            state.apply_snapshot(snap);
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                APP_STATE.with(|cell| {
+                    if let Some(state) = cell.borrow_mut().as_mut() {
+                        match wparam.0 {
+                            TIMER_FRAME => state.on_frame_tick(),
+                            TIMER_IDLE_FADE => {
+                                state.kill_idle_timer();
+                                state.target_alpha = 0.0;
+                                state.ensure_frame_timer();
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_APP_TRAY => {
+                let evt = (lparam.0 as u32) & 0xFFFF;
+                if evt == WM_LBUTTONUP {
+                    APP_STATE.with(|cell| {
+                        if let Some(state) = cell.borrow_mut().as_mut() {
+                            state.visible = !state.visible;
+                            if state.visible {
+                                state.target_alpha = if state.track.is_some() { 1.0 } else { 0.0 };
+                                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                                state.render();
+                                state.sync_timers_with_state();
+                            } else {
+                                state.sync_timers_with_state();
+                                let _ = ShowWindow(hwnd, SW_HIDE);
+                            }
+                        }
+                    });
+                } else if evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU {
+                    let (vis, fs, bg) = APP_STATE.with(|cell| {
+                        cell.borrow()
+                            .as_ref()
+                            .map(|s| (s.visible, s.fullscreen, s.config.album_backdrop))
+                            .unwrap_or((true, false, true))
+                    });
+                    show_tray_menu(hwnd, vis, fs, bg);
+                }
+                LRESULT(0)
+            }
+            WM_COMMAND => {
+                let cmd = wparam.0 & 0xFFFF;
+                match cmd {
+                    MENU_TOGGLE_VISIBLE => {
+                        APP_STATE.with(|cell| {
+                            if let Some(state) = cell.borrow_mut().as_mut() {
+                                state.visible = !state.visible;
+                                if state.visible {
+                                    state.target_alpha = if state.track.is_some() { 1.0 } else { 0.0 };
+                                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                                    state.render();
+                                    state.sync_timers_with_state();
+                                } else {
+                                    state.sync_timers_with_state();
+                                    let _ = ShowWindow(hwnd, SW_HIDE);
+                                }
+                            }
+                        });
+                    }
+                    MENU_TOGGLE_FULLSCREEN => {
+                        APP_STATE.with(|cell| {
+                            if let Some(state) = cell.borrow_mut().as_mut() {
+                                state.fullscreen = !state.fullscreen;
+                                state.reset_position();
+                            }
+                        });
+                    }
+                    MENU_TOGGLE_BACKDROP => {
+                        APP_STATE.with(|cell| {
+                            if let Some(state) = cell.borrow_mut().as_mut() {
+                                state.config.album_backdrop = !state.config.album_backdrop;
+                                if state.visible {
+                                    state.render();
+                                }
+                            }
+                        });
+                    }
+                    MENU_RESET_POSITION => {
+                        APP_STATE.with(|cell| {
+                            if let Some(state) = cell.borrow_mut().as_mut() {
+                                state.reset_position();
+                            }
+                        });
+                    }
+                    MENU_QUIT => {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                remove_tray_icon(hwnd);
+                APP_STATE.with(|cell| {
+                    if let Some(mut state) = cell.borrow_mut().take() {
+                        state.kill_frame_timer();
+                        state.kill_idle_timer();
+                    }
+                });
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+/// Runs the native Win32 click-through lyric overlay message loop with Direct2D/DirectWrite
+/// rendering, a system tray icon, and a dedicated SMTC/LRCLIB/WIC worker thread.
+pub fn run_overlay() -> Result<()> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+
+        let hinstance = GetModuleHandleW(None)?;
+        let class_name = w!("SonicLyricsOverlay");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinstance.into(),
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+
+        let (x, y, w, h) = compute_overlay_rect(POINT { x: 0, y: 0 }, false);
+        let ex_style = WS_EX_LAYERED
+            | WS_EX_TRANSPARENT
+            | WS_EX_TOPMOST
+            | WS_EX_TOOLWINDOW
+            | WS_EX_NOACTIVATE;
+
+        let hwnd = CreateWindowExW(
+            ex_style,
+            class_name,
+            w!("Sonic"),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            hinstance,
+            None,
+        )?;
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+
+        // Initialize Direct2D & DirectWrite
+        let d2d_factory: ID2D1Factory =
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let dwrite_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+
+        let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let rt = d2d_factory.CreateDCRenderTarget(&rt_props)?;
+
+        let screen_dc = GetDC(None);
+        let surface = DibSurface::new(screen_dc, w, h)?;
+        let _ = ReleaseDC(None, screen_dc);
+
+        let fmt_active = create_text_format(&dwrite_factory, 26.0, DWRITE_FONT_WEIGHT_BOLD)?;
+        let fmt_side = create_text_format(&dwrite_factory, 16.5, DWRITE_FONT_WEIGHT_MEDIUM)?;
+        let fmt_meta = create_text_format(&dwrite_factory, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+
+        let config = AppConfig::default();
+        let blur_radius = config.backdrop_blur_radius;
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+
+        let state = AppState {
+            hwnd,
+            config,
+            visible: true,
+            fullscreen: false,
+            win_x: x,
+            win_y: y,
+            win_w: w,
+            win_h: h,
+            track: None,
+            lines: Vec::new(),
+            lyrics_none_found: false,
+            overlay_alpha: 0.0,
+            target_alpha: 0.0,
+            backdrop_fade: 1.0,
+            frame_timer_active: false,
+            idle_timer_active: false,
+            last_frame_time: Instant::now(),
+            queue: Arc::clone(&queue),
+            _d2d_factory: d2d_factory,
+            _dwrite_factory: dwrite_factory,
+            rt,
+            surface,
+            fmt_active,
+            fmt_side,
+            fmt_meta,
+            source_artwork: None,
+            current_backdrop: None,
+            prev_backdrop: None,
+        };
+
+        APP_STATE.with(|cell| {
+            *cell.borrow_mut() = Some(state);
+        });
+
+        add_tray_icon(hwnd);
+
+        // Perform initial transparent present so the layered window starts cleanly hidden.
+        let _ = ShowWindow(hwnd, SW_HIDE);
+
+        let worker = smtc::spawn_worker(hwnd.0 as isize, WM_APP_MEDIA_UPDATE, blur_radius, queue);
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        worker.stop();
+
+        if com_ok {
+            CoUninitialize();
+        }
+    }
+    Ok(())
+}

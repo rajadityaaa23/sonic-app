@@ -1,0 +1,10 @@
+build/
+.DS_Store
+.env
+.env.*
+*.swp
+xcuserdata/
+.build/
+DerivedData/
+Vendor/
+.claude/

@@ -1,0 +1,196 @@
+import AppKit
+import SwiftUI
+
+/// The private window-server space that sits above the lock screen. Undocumented API: every call is
+/// looked up at runtime, and the overlay simply stays below the lock screen if a symbol is missing.
+final class LockScreenSpace {
+    // kSLSSpaceAbsoluteLevelNotificationCenterAtScreenLock
+    private static let lockScreenLevel: Int32 = 400
+    private static let moveWindowFlags: Int32 = 7
+
+    // The functions are undocumented, so there is no header to check these signatures against.
+    private typealias MainConnection = @convention(c) () -> Int32
+    private typealias SpaceCreate = @convention(c) (Int32, Int32, Int32) -> Int32
+    private typealias SpaceSetLevel = @convention(c) (Int32, Int32, Int32) -> Int32
+    private typealias ShowSpaces = @convention(c) (Int32, CFArray) -> Int32
+    private typealias AddWindows = @convention(c) (Int32, Int32, CFArray, Int32) -> Int32
+
+    private let connection: Int32
+    private let space: Int32
+    private let showSpaces: ShowSpaces
+    private let addWindows: AddWindows
+
+    init?() {
+        guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight", RTLD_NOW),
+              let mainConnection = dlsym(skyLight, "SLSMainConnectionID"),
+              let spaceCreate = dlsym(skyLight, "SLSSpaceCreate"),
+              let spaceSetLevel = dlsym(skyLight, "SLSSpaceSetAbsoluteLevel"),
+              let showSpaces = dlsym(skyLight, "SLSShowSpaces"),
+              let addWindows = dlsym(skyLight, "SLSSpaceAddWindowsAndRemoveFromSpaces") else { return nil }
+        connection = unsafeBitCast(mainConnection, to: MainConnection.self)()
+        space = unsafeBitCast(spaceCreate, to: SpaceCreate.self)(connection, 1, 0)
+        guard space != 0 else { return nil }
+        _ = unsafeBitCast(spaceSetLevel, to: SpaceSetLevel.self)(connection, space, Self.lockScreenLevel)
+        self.showSpaces = unsafeBitCast(showSpaces, to: ShowSpaces.self)
+        self.addWindows = unsafeBitCast(addWindows, to: AddWindows.self)
+    }
+
+    func adopt(_ window: NSWindow) {
+        _ = showSpaces(connection, [space] as CFArray)
+        _ = addWindows(connection, space, [window.windowNumber] as CFArray, Self.moveWindowFlags)
+    }
+}
+
+/// One transparent, click-through, full-screen lyrics window per enabled display.
+final class OverlayController {
+    /// Just under the very top, so lyrics show over other apps and, through `LockScreenSpace`, the lock screen.
+    static let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)) - 2)
+
+    private let settings: AppSettings
+    private let makeContent: (UInt32) -> AnyView
+    private let makeToggleContent: (() -> AnyView)?
+    private let lockScreenSpace = LockScreenSpace()
+    private var windows: [UInt32: NSWindow] = [:]
+    private var toggleWindows: [UInt32: NSWindow] = [:]
+    /// The display whose overlay steps aside while the Sonic window is in use on it.
+    var yieldingDisplay: UInt32?
+    /// True when playback has paused/stopped past the grace delay, so interactive lock-screen controls hide.
+    var isIdle = false
+
+    static func shouldShowToggle(locked: Bool, idle: Bool, yielding: Bool) -> Bool {
+        locked && !idle && !yielding
+    }
+
+    init(settings: AppSettings,
+         makeContent: @escaping (UInt32) -> AnyView,
+         makeToggleContent: (() -> AnyView)? = nil) {
+        self.settings = settings
+        self.makeContent = makeContent
+        self.makeToggleContent = makeToggleContent
+        if lockScreenSpace == nil { log("lock screen: private window-server calls unavailable, overlay will only show when unlocked") }
+    }
+
+    static func displayID(of screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    /// Creates, removes and re-frames windows to match the connected, enabled displays.
+    func rebuild(locked: Bool) {
+        let wanted = NSScreen.screens.reduce(into: [UInt32: NSScreen]()) { wanted, screen in
+            if let id = Self.displayID(of: screen), !settings.disabledDisplays.contains(id) { wanted[id] = screen }
+        }
+        for (id, window) in windows where wanted[id] == nil {
+            window.orderOut(nil)
+            windows[id] = nil
+        }
+        for (id, window) in toggleWindows where wanted[id] == nil {
+            window.orderOut(nil)
+            toggleWindows[id] = nil
+        }
+        for (id, screen) in wanted {
+            if let window = windows[id] {
+                window.setFrame(screen.frame, display: true)
+            } else {
+                windows[id] = makeWindow(on: screen, id: id)
+                log("overlay created for display \(id) (\(screen.localizedName))")
+            }
+            if let makeToggleContent {
+                let frame = toggleFrame(on: screen)
+                if let toggle = toggleWindows[id] {
+                    toggle.setFrame(frame, display: true)
+                } else {
+                    toggleWindows[id] = makeToggleWindow(on: screen, frame: frame, content: makeToggleContent())
+                }
+            }
+        }
+        applyVisibility(locked: locked)
+    }
+
+    /// Puts `window` in the lyrics' own window-server layer, the one above the lock screen. Nothing outside that layer
+    /// can sit in front of the lyrics, whatever its window level, so the Drag Position card joins it.
+    func raiseAboveLyrics(_ window: NSWindow) {
+        lockScreenSpace?.adopt(window)
+        window.orderFrontRegardless()
+    }
+
+    /// Slides every lyrics window by `share` of its own display (from the top left), or puts them back with nil. Used
+    /// while the Drag Position card is held: moving a window is free, redrawing the style at every step is not.
+    func slide(by share: CGPoint?) {
+        // One transaction, with the lyrics redrawn at their saved spot first, so putting a window back shows no jump.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        for screen in NSScreen.screens {
+            guard let id = Self.displayID(of: screen), let window = windows[id] else { continue }
+            let frame = screen.frame
+            guard let share else {
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.setFrame(frame, display: true)
+                continue
+            }
+            window.setFrameOrigin(NSPoint(x: frame.minX + share.x * frame.width, y: frame.minY - share.y * frame.height))
+        }
+    }
+
+    func applyVisibility(locked: Bool) {
+        for (id, window) in windows {
+            guard locked || settings.showWhenUnlocked, id != yieldingDisplay else {
+                window.orderOut(nil)
+                toggleWindows[id]?.orderOut(nil)
+                continue
+            }
+            lockScreenSpace?.adopt(window)
+            window.orderFrontRegardless()
+            // The circular bottom-right album-cover toggle button is shown on the lock screen only while active.
+            if let toggle = toggleWindows[id] {
+                if Self.shouldShowToggle(locked: locked, idle: isIdle, yielding: id == yieldingDisplay) {
+                    lockScreenSpace?.adopt(toggle)
+                    toggle.orderFrontRegardless()
+                } else {
+                    toggle.orderOut(nil)
+                }
+            }
+        }
+    }
+
+    private func toggleFrame(on screen: NSScreen) -> NSRect {
+        let size: CGFloat = 56
+        let margin: CGFloat = 24
+        return NSRect(x: screen.frame.maxX - size - margin, y: screen.frame.minY + margin, width: size, height: size)
+    }
+
+    private func makeToggleWindow(on screen: NSScreen, frame: NSRect, content: AnyView) -> NSWindow {
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.isMovable = false
+        window.ignoresMouseEvents = false
+        window.isReleasedWhenClosed = false
+        window.canBecomeVisibleWithoutLogin = true
+        window.level = NSWindow.Level(rawValue: Self.level.rawValue + 1)
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        window.contentView = FirstClickHostingView(rootView: content)
+        window.setFrame(frame, display: true)
+        return window
+    }
+
+    private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    private func makeWindow(on screen: NSScreen, id: UInt32) -> NSWindow {
+        let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.isMovable = false
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.canBecomeVisibleWithoutLogin = true
+        window.level = Self.level
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        window.contentView = NSHostingView(rootView: makeContent(id))
+        window.setFrame(screen.frame, display: true)
+        return window
+    }
+}

@@ -1,0 +1,155 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# Sonic: a macOS menu-bar app (Swift, AppKit, SwiftUI) that shows the lyrics of the song playing in Spotify
+# or Apple Music over the desktop and lock screen.
+# Reviews are limited to breaking bugs and serious, realistically exploitable security problems.
+
+language: en-US
+
+reviews:
+  profile: chill
+  poem: false
+  auto_review:
+    enabled: true
+
+  # Not reviewed: lockfiles, build output, generated and vendored code, images and other assets.
+  path_filters:
+    - "!Vendor/**"
+    - "!build/**"
+    - "!.build/**"
+    - "!DerivedData/**"
+    - "!Resources/**"
+    - "!assets/**"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.jpeg"
+    - "!**/*.gif"
+    - "!**/*.webp"
+    - "!**/*.avif"
+    - "!**/*.ico"
+    - "!**/*.icns"
+    - "!**/*.tiff"
+    - "!**/*.bmp"
+    - "!**/*.svg"
+    - "!**/*.mp3"
+    - "!**/*.wav"
+    - "!**/*.m4a"
+    - "!**/*.ogg"
+    - "!**/*.mp4"
+    - "!**/*.webm"
+    - "!**/*.mov"
+    - "!**/*.pdf"
+    - "!**/*.docx"
+    - "!**/*.pptx"
+    - "!**/*.woff"
+    - "!**/*.woff2"
+    - "!**/*.ttf"
+    - "!**/*.otf"
+
+  path_instructions:
+    - path: "**/*"
+      instructions: |-
+        Comment ONLY on:
+        (1) Bugs that break or will break the system: build failures, crashes, panics, data corruption,
+        deadlocks, wrong results, swallowed errors that hide failures.
+        (2) Serious, realistically exploitable security vulnerabilities that could harm users or the owner:
+        SQL/command/code injection, XSS, broken authentication or access control, exposed or hardcoded secrets,
+        path traversal, SSRF, unsafe deserialization, remote code execution, or anything that lets an attacker
+        steal, change or delete data or take over the system.
+        Stay SILENT on: style, naming, formatting, docs, refactors, performance nitpicks, 'consider'
+        suggestions, generic best practices, theoretical issues with no realistic attack path, and features that
+        collect, record or store data (audio, voice, camera, images, files, memories, logs) when that is what
+        the feature is for. If a finding would not break the system and could not realistically be exploited to
+        hurt someone, do not post it.
+
+    - path: "Sources/{LyricsProvider,LyricsParsing,LyricEngine}.swift"
+      instructions: |-
+        Lyrics are fetched from third-party services (NetEase Cloud Music, LRCLIB) and parsed. The responses are
+        untrusted. Flag:
+        - Crashes on malformed, empty or very large responses: force unwraps, out-of-range indices, integer
+          overflow in timestamps.
+        - Song titles or artist names put into a request URL without encoding.
+        - A request that can be sent to a host other than the fixed lyric providers, or over plain http.
+        - Unbounded memory or time spent on one response.
+
+    - path: "Sources/ArtworkColorSync.swift"
+      instructions: |-
+        The artwork address comes from the music player, so it is untrusted. Only https web addresses may be
+        fetched. Flag any change that lets file:, http:, data: or local paths be loaded (local file read, SSRF),
+        and image decoding of unbounded data.
+
+    - path: "Sources/{NowPlayingMonitor,PlayerLink,PlayerSteps,PlayerPanel}.swift"
+      instructions: |-
+        Talks to Spotify and Music through AppleScript and launches processes. Track titles and artist names are
+        attacker-influenced: anyone can publish a song with any title. Flag:
+        - A track field or any other outside string interpolated into AppleScript source, a Process argument or
+          a shell string (script or command injection).
+        - NSAppleScript used off its dedicated queue (it is not thread-safe and will crash).
+        - Apps or URLs opened from strings that did not come from the app itself.
+
+    - path: "Sources/{AppUpdater,UpdateViews,WhatsNew}.swift"
+      instructions: |-
+        Self-update through Sparkle. Flag anything that weakens update verification: turning off signature
+        checks, accepting an unsigned or http feed, or pointing the feed at a host the owner does not control.
+
+    - path: "Info.plist"
+      instructions: |-
+        App configuration, including the Sparkle feed URL and public key. Flag a changed or removed update
+        public key, a feed URL that is http or on a host the owner does not control, and entitlements or usage
+        keys wider than the app needs.
+
+    - path: "{build.sh,scripts/**}"
+      instructions: |-
+        Shell scripts. Flag:
+        - Unquoted or eval'd variables that can run unintended commands or delete the wrong files (rm -rf with a
+          variable that can be empty).
+        - Downloads that are executed or installed without a pinned version and checksum.
+        - Secrets printed to the terminal or to CI logs.
+        - A missing 'set -e' style failure check where a failed step would be silently ignored and a broken
+          build shipped.
+        These build, sign and release the app. Also flag: the Sparkle download losing its pinned version or
+        checksum, a private signing key, notarisation credential or token committed or printed, and a release
+        step that can ship an unsigned or stale build.
+
+    - path: "Sources/{OverlayWindows,OverlayView,SystemState,LyricPlacement}.swift"
+      instructions: |-
+        Overlay windows drawn above other windows and above the lock screen. That is the feature. Flag only:
+        - An overlay that takes mouse or keyboard input it should pass through, which would block the user's
+          Mac.
+        - Anything other than lyrics and track details that could be shown above the lock screen.
+        - Windows or observers that are never released and pile up until the app crashes.
+
+    - path: "Sources/{GlobalShortcuts,AppSettings,LoginItem}.swift"
+      instructions: |-
+        Global keyboard shortcuts, saved preferences and the login item. Flag crashes when decoding corrupted or
+        old preference data, a shortcut handler that swallows keystrokes system-wide, and login-item errors that
+        are dropped so the setting shows the wrong state.
+
+    - path: "Sources/{SelfCheck,GallerySelfCheck}.swift"
+      instructions: |-
+        Test code. Flag only tests that are broken (cannot compile or run, or assert the wrong thing) and tests
+        that pass falsely (assertions that can never fail, tests that are skipped, tests that do not exercise
+        the code they name).
+        Ignore unwrap(), expect() and panics in tests: a panic is how a test fails.
+        These self-checks are the app's test suite.
+
+    - path: ".github/workflows/**"
+      instructions: |-
+        GitHub Actions workflows. Flag:
+        - Script injection: ${{ github.event.* }} or other untrusted values interpolated straight into a run:
+          step.
+        - pull_request_target (or workflow_run) that checks out and runs code from a fork with secrets or a
+          write token.
+        - Secrets or tokens echoed to logs or written into committed files.
+        - Permissions wider than the job needs when the job handles untrusted input.
+        - A workflow that can trigger itself in a loop.
+        - A change that makes the build, test or release job stop running or always pass.
+
+    - path: "**/*.swift"
+      instructions: |-
+        Swift. Flag:
+        - Force unwraps (!), try! and as! on values that come from the network, AppleScript, UserDefaults or the
+          file system.
+        - Array or string indexing that can go out of range on untrusted input.
+        - Shared state touched from more than one queue or actor without protection (data races, crashes).
+        - Errors that are caught and dropped where the failure then goes unnoticed.

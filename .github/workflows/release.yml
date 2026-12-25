@@ -1,0 +1,212 @@
+# Builds macOS (.dmg), Windows (.exe), and the combined installation guide (.zip),
+# then publishes all three as separate downloads on GitHub Releases.
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.5.0). Defaults to v<CFBundleShortVersionString>.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: macOS DMG
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      dmg_name: ${{ steps.meta.outputs.dmg_name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read app version
+        id: meta
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=Sonic-${VERSION}.dmg" >> "$GITHUB_OUTPUT"
+          echo "Building Sonic $VERSION for macOS"
+
+      - name: Toolchain
+        run: swiftc --version && xcrun --show-sdk-version
+
+      - name: Build and self-check Sonic.app
+        run: ./build.sh
+
+      - name: Package Sonic .dmg
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          DMG="dist/Sonic-${VERSION}.dmg"
+          VOLUME="Sonic"
+          mkdir -p dist
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          ditto build/Sonic.app "$stage/Sonic.app"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p "$stage/.background"
+          cp Resources/DMGBackground.tiff "$stage/.background/background.tiff"
+          cp Resources/Sonic.icns "$stage/.VolumeIcon.icns"
+          hdiutil create -quiet -srcfolder "$stage" -volname "$VOLUME" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$DMG"
+          cp "$DMG" "dist/Sonic-macOS.dmg"
+          ls -lh "$DMG" "dist/Sonic-macOS.dmg"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-dmg
+          path: dist/Sonic-*.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows EXE
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run unit tests
+        run: cargo test --release
+
+      - name: Build release .exe
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Run self-check
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\target\x86_64-pc-windows-msvc\release\sonic.exe" -ArgumentList "--self-check" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "self-check failed with exit code $($p.ExitCode)" }
+
+      - name: Stage Windows .exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\sonic.exe dist\Sonic-Windows-x64.exe
+          Get-Item dist\Sonic-Windows-x64.exe | Select-Object Name, Length
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-exe
+          path: windows/dist/Sonic-Windows-x64.exe
+          if-no-files-found: error
+
+  build-guide-zip:
+    name: Install Guide ZIP
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Package Sonic-Install-Guide.zip
+        run: |
+          VERSION=$(python3 -c 'import plistlib; print(plistlib.load(open("Info.plist","rb"))["CFBundleShortVersionString"])')
+          mkdir -p dist guide_stage
+          sed "s/<version>/${VERSION}/g" docs/INSTALL.md > guide_stage/INSTALL.md
+          cp guide_stage/INSTALL.md guide_stage/INSTALL.txt
+          cp LICENSE guide_stage/LICENSE
+          (cd guide_stage && zip -r ../dist/Sonic-Install-Guide.zip INSTALL.md INSTALL.txt LICENSE)
+          ls -lh dist/Sonic-Install-Guide.zip
+          unzip -l dist/Sonic-Install-Guide.zip
+
+      - name: Upload Install Guide ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-guide-zip
+          path: dist/Sonic-Install-Guide.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows, build-guide-zip]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums and release notes
+        id: release
+        run: |
+          VERSION="${{ needs.build-macos.outputs.version }}"
+          DMG_NAME="${{ needs.build-macos.outputs.dmg_name }}"
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${VERSION}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          cd release-assets
+          ls -lh
+          sha256sum "$DMG_NAME" Sonic-macOS.dmg Sonic-Windows-x64.exe Sonic-Install-Guide.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+
+          python3 - "$VERSION" "$DMG_NAME" <<'PY'
+          import sys, textwrap
+          version, dmg_name = sys.argv[1], sys.argv[2]
+          notes = textwrap.dedent(f"""\
+          ## Sonic {version}
+
+          ### Downloads
+
+          | Platform | File | Description |
+          | :--- | :--- | :--- |
+          | **macOS 15+ (Apple Silicon)** | **{dmg_name}** / **Sonic-macOS.dmg** | Drag-and-drop macOS installer disk image (versioned & stable alias) |
+          | **Windows 10/11 (x64)** | **Sonic-Windows-x64.exe** | Standalone native Rust + Win32 + Direct2D executable |
+          | **Both Devices (Install Guide)** | **Sonic-Install-Guide.zip** | Zip archive with installation instructions for both macOS and Windows |
+          | **Checksums** | **SHA256SUMS.txt** | SHA-256 verification hashes for all downloads |
+
+          ---
+
+          ### Install on macOS (15+ / Apple Silicon)
+          1. Download **{dmg_name}** below and open it.
+          2. Drag **Sonic.app** into **Applications**, then open it.
+          3. First launch (ad-hoc signed build): click **Done** if macOS warns it cannot check the app, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/Sonic.app`).
+
+          ### Install on Windows (10/11, x64)
+          1. Download **Sonic-Windows-x64.exe** below.
+          2. Double-click to run it (if SmartScreen appears, click **More info → Run anyway**).
+          3. Note: Windows isolates its secure lock screen on `Winlogon`, so Sonic for Windows runs as a click-through desktop overlay and ambient fullscreen mode.
+          """)
+          open("release-notes.md", "w", encoding="utf-8").write(notes)
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.release.outputs.tag }}"
+          VERSION="${{ steps.release.outputs.version }}"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "${{ github.repository }}" --clobber
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "Sonic $VERSION" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "Sonic $VERSION" \
+              --notes-file release-notes.md \
+              --latest
+          fi

@@ -1,0 +1,281 @@
+<div align="center">
+
+<img src="assets/banner.png" alt="Sonic — Time-synced lyrics, word by word, on your desktop and lock screen." width="100%"/>
+
+<br/><br/>
+
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-E8EAF2?style=flat-square&labelColor=17162A" alt="MIT License"/></a>
+  <img src="https://img.shields.io/badge/macOS-15%2B-FF5F5E?style=flat-square&labelColor=17162A" alt="macOS 15+"/>
+  <img src="https://img.shields.io/badge/Windows-Rust%20%2B%20Direct2D-FFB36B?style=flat-square&labelColor=17162A" alt="Windows companion"/>
+  <img src="https://img.shields.io/badge/Styles-24%20Live%20Scenes-E8EAF2?style=flat-square&labelColor=17162A" alt="24 Live Styles"/>
+  <img src="https://img.shields.io/badge/Clocks-10%20Lock--Screen-E8EAF2?style=flat-square&labelColor=17162A" alt="10 Lock-Screen Clocks"/>
+  <img src="https://img.shields.io/badge/Inspired%20by-Needle-FF5F5E?style=flat-square&labelColor=17162A" alt="Inspired by Needle"/>
+</p>
+
+<h3>A free, open-source alternative inspired by the Needle app.</h3>
+
+<p>
+  Sonic brings word-by-word, time-synced lyrics and atmospheric album-cover lock screens to your Mac — plus a lightweight native Rust companion for Windows. No subscriptions, no Electron bloat, no closed box.
+</p>
+
+<p>
+  <a href="https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg"><img src="https://img.shields.io/badge/Download%20macOS-.dmg-FF5F5E?style=for-the-badge&logo=apple&logoColor=white&labelColor=17162A" alt="Download macOS .dmg"/></a>
+  &nbsp;
+  <a href="https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Windows-x64.exe"><img src="https://img.shields.io/badge/Download%20Windows-.exe-FFB36B?style=for-the-badge&logo=windows&logoColor=white&labelColor=17162A" alt="Download Windows .exe"/></a>
+  &nbsp;
+  <a href="https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Install-Guide.zip"><img src="https://img.shields.io/badge/Install%20Guide-.zip-E8EAF2?style=for-the-badge&labelColor=17162A" alt="Download Install Guide .zip"/></a>
+</p>
+
+<p>
+  <a href="#why-sonic">Why Sonic</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#all-24-styles">All 24 Styles</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#documentation">Docs</a>
+</p>
+
+</div>
+
+---
+
+## Why Sonic?
+
+If you have seen the **Needle** app and loved the idea of turning whatever song you are playing into living typography across your screen, **Sonic is a free and open-source alternative built from that same inspiration.**
+
+The goal is straightforward: anyone who listens to music on a computer should be able to enjoy kinetic, word-synced lyrics, rich lock-screen visuals, and deep customization — without paying for a license or giving up transparency over what runs on their machine. Sonic is native SwiftUI on macOS (built with zero third-party UI frameworks), paired with an ultra-low-RAM Rust + Win32 + Direct2D companion target in [`windows/`](windows/README.md).
+
+---
+
+## Features
+
+| Capability | What you get |
+| :--- | :--- |
+| **24 Live Lyric Styles** | Three distinct families — **Kinetic type** (9), **Motion scenes** (9), and **Phone screens** (6) — each tuned to fill a balanced visual footprint at any screen size. |
+| **Album Cover Lock-Screen Backdrop** | Full-bleed blurred album artwork extending edge-to-edge behind the top notch and bottom login area (`AlbumBackdropView`), complete with live visibility and blur sliders, a palette-tinted drifting atmospheric orb, and a quick menu-bar toggle. |
+| **10 Real-Time Lock-Screen Clocks** | Ten handcrafted digital clock faces (`LockClockStyle`) — *Liquid Retina*, *Windows 11*, *Windows 10 Metro*, *Liquid Glass Outline*, *Stacked Poster*, *Classic Serif*, *Cyber Monospace*, *Retro LED*, *Minimal Pill*, and *Neon Vapor*. |
+| **Spotify & Apple Music** | Automatic detection and playback polling with zero-config track syncing and artwork colour extraction (`ArtworkColorSync`). |
+| **Menu Bar First** | Lives quietly in the macOS menu bar with a monochrome vector template icon, one-click favourite styles, playback controls, and global keyboard shortcuts. |
+| **Word-Level Timing** | Highlights every word as it is sung, handles long held notes, instrumental gaps, and falls back gracefully when only line-level or unsynced lyrics are available. |
+| **Native Windows Overlay** | Standalone Rust + Win32 + Direct2D/DirectWrite + SMTC app in [`windows/`](windows/README.md) with LRCLIB time-synced lyrics, blurred foggy album-cover backdrop (`≤256 px`), bounded lyric cache (8 tracks), system tray controls, and ~0% idle CPU. |
+| **Auto-Updates & Self-Checks** | Integrated Sparkle updater with checksum-verified downloads, plus built-in `--self-check` and headless CLI frame/gallery renderers. |
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="assets/window.png" alt="Sonic Studio Discover Effects Store showing Departure Board" width="100%"/>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/window-clock.png" alt="Sonic Studio Lock Screen editor with album backdrop and 10 clock styles" width="100%"/><br/>
+      <sub><strong>Lock Screen Studio</strong> — live album backdrop, visibility &amp; blur sliders, and 10 real-time clocks</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/window-lockscreen.png" alt="Sonic Studio Library showing favourites and all 24 installed effects" width="100%"/><br/>
+      <sub><strong>Effects Library</strong> — pinned menu-bar favourites and all 24 installed effects</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/window-size.png" alt="Sonic Studio Typography and Colours editor" width="100%"/><br/>
+      <sub><strong>Typography Studio</strong> — typeface picker, uniform scaling, and artwork-synced colours</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/window-music.png" alt="Sonic Studio Connections and timing controls" width="100%"/><br/>
+      <sub><strong>Connections &amp; Timing</strong> — Spotify and Apple Music status cards plus global lyric timing</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## All 24 Styles
+
+Every style ships with its own animation language, timing behaviour, and visual identity. Browse the complete shelf below or dive into the technical breakdown in [docs/STYLES.md](docs/STYLES.md).
+
+<p align="center">
+  <img src="assets/shelf.png" alt="All 24 Sonic lyric styles in the app shelf" width="100%"/>
+</p>
+
+### Kinetic type (9)
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-ship.png" width="100%" alt="Ship"/><br/><sub><strong>Ship</strong> — 3D swaying word wall</sub></td>
+    <td width="33%" align="center"><img src="assets/style-fisheye.png" width="100%" alt="Fisheye"/><br/><sub><strong>Fisheye</strong> — glass-lens stacked words</sub></td>
+    <td width="33%" align="center"><img src="assets/style-visual.png" width="100%" alt="Visual"/><br/><sub><strong>Visual</strong> — centred column with word icons</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-fisheyevisual.png" width="100%" alt="Fisheye Visual"/><br/><sub><strong>Fisheye Visual</strong> — lens stack + icons</sub></td>
+    <td width="33%" align="center"><img src="assets/style-aeroplane.png" width="100%" alt="Aeroplane"/><br/><sub><strong>Aeroplane</strong> — gliding drift synced to the beat</sub></td>
+    <td width="33%" align="center"><img src="assets/style-stretch.png" width="100%" alt="Stretch"/><br/><sub><strong>Stretch</strong> — held notes expand letter by letter</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-ransomnote.png" width="100%" alt="Ransom Note"/><br/><sub><strong>Ransom Note</strong> — cut-out magazine scraps</sub></td>
+    <td width="33%" align="center"><img src="assets/style-ink.png" width="100%" alt="Ink"/><br/><sub><strong>Ink</strong> — pen-drawn strokes that soak in</sub></td>
+    <td width="33%" align="center"><img src="assets/style-liquid.png" width="100%" alt="Liquid"/><br/><sub><strong>Liquid</strong> — fluid words that melt away</sub></td>
+  </tr>
+</table>
+
+### Motion scenes (9)
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-codestyle.png" width="100%" alt="Codestyle"/><br/><sub><strong>Codestyle</strong> — typed source code with live cursor</sub></td>
+    <td width="33%" align="center"><img src="assets/style-codestylevisual.png" width="100%" alt="Codestyle Visual"/><br/><sub><strong>Codestyle Visual</strong> — source code + icons</sub></td>
+    <td width="33%" align="center"><img src="assets/style-branches.png" width="100%" alt="Branches"/><br/><sub><strong>Branches</strong> — growing node graph across the screen</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-web.png" width="100%" alt="Web"/><br/><sub><strong>Web</strong> — spider-web thread per word</sub></td>
+    <td width="33%" align="center"><img src="assets/style-constellation.png" width="100%" alt="Constellation"/><br/><sub><strong>Constellation</strong> — star pattern per lyric line</sub></td>
+    <td width="33%" align="center"><img src="assets/style-departureboard.png" width="100%" alt="Departure Board"/><br/><sub><strong>Departure Board</strong> — split-flap mechanical clatter</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-score.png" width="100%" alt="Score"/><br/><sub><strong>Score</strong> — musical staff sized by duration</sub></td>
+    <td width="33%" align="center"><img src="assets/style-highlighter.png" width="100%" alt="Highlighter"/><br/><sub><strong>Highlighter</strong> — marker swipe across a printed card</sub></td>
+    <td width="33%" align="center"><img src="assets/style-receipt.png" width="100%" alt="Receipt"/><br/><sub><strong>Receipt</strong> — curling thermal till printout</sub></td>
+  </tr>
+</table>
+
+### Phone screens (6)
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-messages.png" width="100%" alt="Messages"/><br/><sub><strong>Messages</strong> — live chat thread bubbles</sub></td>
+    <td width="33%" align="center"><img src="assets/style-money.png" width="100%" alt="Money"/><br/><sub><strong>Money</strong> — card & payment alert stream</sub></td>
+    <td width="33%" align="center"><img src="assets/style-notifications.png" width="100%" alt="Notifications"/><br/><sub><strong>Notifications</strong> — lock-screen alert stacks</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="assets/style-map.png" width="100%" alt="Map"/><br/><sub><strong>Map</strong> — turn-by-turn MapKit walk dropping pins</sub></td>
+    <td width="33%" align="center"><img src="assets/style-calendar.png" width="100%" alt="Calendar"/><br/><sub><strong>Calendar</strong> — day planner filled by each line</sub></td>
+    <td width="33%" align="center"><img src="assets/style-voicememo.png" width="100%" alt="Voice Memo"/><br/><sub><strong>Voice Memo</strong> — live waveform recording view</sub></td>
+  </tr>
+</table>
+
+---
+
+## Install
+
+Download prebuilt releases directly from **[GitHub Releases](https://github.com/rajadityaaa23/sonic-app/releases/latest)**:
+
+| Platform | Download | Notes |
+| :--- | :--- | :--- |
+| **macOS 15+ (Apple Silicon)** | **[Download `Sonic-macOS.dmg`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg)** | Drag `Sonic.app` into `Applications`. First launch: right-click → Open or **System Settings → Privacy & Security → Open Anyway**. |
+| **Windows 10/11 (x64)** | **[Download `Sonic-Windows-x64.exe`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Windows-x64.exe)** | Standalone native Rust + Win32 + Direct2D lyrics overlay with SMTC detection, LRCLIB synced lyrics, blurred album backdrop, and system tray controls. First launch: SmartScreen → **More info → Run anyway**. |
+| **Both Devices (Install Guide)** | **[Download `Sonic-Install-Guide.zip`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Install-Guide.zip)** | Zip archive containing full step-by-step installation instructions for both macOS and Windows ([`docs/INSTALL.md`](docs/INSTALL.md)). |
+
+### macOS (15+)
+
+**Build from source (Apple Silicon):**
+
+```bash
+git clone https://github.com/rajadityaaa23/sonic-app.git
+cd Sonic
+./build.sh
+open build/Sonic.app
+```
+
+`./build.sh` automatically fetches Sparkle 2.10.1 (SHA-256 verified), compiles `Sources/*.swift` with `swiftc`, bundles the **Sonic** icon, menu-bar mark, and release notes, signs the app bundle, and runs `Sonic --self-check` to confirm everything passes before finishing.
+
+### Windows Overlay (Rust + Win32 + Direct2D/DirectWrite)
+
+Sonic for Windows is a working, ultra-low-RAM desktop lyrics overlay in [`windows/`](windows/README.md) featuring:
+
+- **Automatic media detection** via Windows SMTC (Spotify, Apple Music, browsers, and any SMTC-compatible player)
+- **Time-synced lyrics** fetched over HTTPS from LRCLIB (preferring `syncedLyrics`, falling back to `plainLyrics`) with a bounded LRU + negative cache
+- **Blurred, foggy album-cover backdrop** decoded with WIC, downscaled (`≤256 px`), and rendered with Direct2D/DirectWrite
+- **Click-through always-on-top overlay** with Desktop Overlay & Ambient Fullscreen modes, smooth crossfades, and ~0% CPU when paused/idle
+- **System tray icon** with Show/Hide Overlay, Ambient Fullscreen mode switch, Album Cover Backdrop toggle, Reset Position, and Quit
+
+Build from source:
+
+```powershell
+cd windows
+cargo test --release
+cargo build --release
+.\target\release\sonic.exe --self-check
+```
+
+> **Note:** On Windows, the secure `Winlogon` lock-screen desktop isolates system UI from third-party windows. Sonic for Windows runs as a click-through always-on-top desktop overlay.
+
+---
+
+## Developer Tools & CLI
+
+Sonic includes headless diagnostic commands built right into the app binary — ideal for testing lyrics, inspecting styles, or regenerating screenshots without playing music:
+
+```bash
+# Run the built-in self-check suite
+build/Sonic.app/Contents/MacOS/Sonic --self-check
+
+# Look up synced lyrics for any track
+build/Sonic.app/Contents/MacOS/Sonic --lyrics "Artist" "Song Title" 210
+
+# Render a single style frame at a specific timestamp (seconds)
+build/Sonic.app/Contents/MacOS/Sonic --render "Departure Board" out.png 11.4
+
+# Render the gallery window offscreen (views: none, size, font, clock, lockscreen, aesthetics, spotify, music, settings, about, whatsnew, shelf, onboarding*)
+build/Sonic.app/Contents/MacOS/Sonic --render-gallery out.png lockscreen
+
+# Render a single shelf tile
+build/Sonic.app/Contents/MacOS/Sonic --render-tile "Aeroplane" tile.png
+```
+
+Regenerate brand assets from the repository root:
+
+```bash
+# README banner (1600×640) & GitHub social preview (1280×640)
+swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 design/banner/banner.swift -o /tmp/sonic-banner
+/tmp/sonic-banner && rm -f /tmp/sonic-banner
+
+# macOS DMG installer background
+swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 design/dmg/dmg_background.swift -o /tmp/sonic-dmg-bg
+/tmp/sonic-dmg-bg && tiffutil -cathidpicheck /tmp/dmg-bg.png /tmp/dmg-bg@2x.png -out Resources/DMGBackground.tiff
+rm -f /tmp/sonic-dmg-bg /tmp/dmg-bg.png /tmp/dmg-bg@2x.png
+```
+
+---
+
+## Architecture at a Glance
+
+<p align="center">
+  <img src="assets/diagrams/architecture.svg" alt="Sonic architecture diagram" width="100%"/>
+</p>
+
+## Brand Identity
+
+<p align="center">
+  <img src="assets/diagrams/palette.svg" alt="Sonic frosted liquid-glass palette" width="100%"/>
+</p>
+
+---
+
+## Documentation
+
+- **[docs/STYLES.md](docs/STYLES.md)** — Detailed breakdown of all 24 lyric styles, categories, footprints, and demo timing.
+- **[docs/DESIGN.md](docs/DESIGN.md)** — Sonic visual identity: frosted-S liquid glass, Obsidian/Aurora palette, typography, Album Cover Backdrop, and 10 Clock Styles.
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — Deep dive into the macOS SwiftUI engine, lock-screen rendering, lyrics pipeline, artwork colour sync, and Windows Rust companion.
+- **[windows/README.md](windows/README.md)** — Build instructions and design goals for Sonic on Windows.
+- **[CHANGELOG.md](CHANGELOG.md)** — Release history and changelog.
+
+---
+
+## Privacy & Security
+
+- **Local-first rendering:** All lyrics animations, album cover blurring, and clock rendering run 100% locally on your GPU/CPU.
+- **No telemetry or accounts:** Sonic has no analytics SDK, no tracking, and no sign-in requirement.
+- **Verified updates:** Sparkle update archives are pinned by version and SHA-256 checksum during build.
+- **Minimal permissions:** Requests Automation permission only for the music player you choose (Spotify or Apple Music).
+
+---
+
+## License & Inspiration
+
+Sonic is released under the **[MIT License](LICENSE)**.
+
+Sonic is a **free and open-source alternative inspired by the Needle app**, reimagined with a frosted liquid-glass identity, 24 kinetic lyric styles, full-bleed album-cover lock-screen backdrops, 10 live clocks, and a lightweight Rust companion for Windows.

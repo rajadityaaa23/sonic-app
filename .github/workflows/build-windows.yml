@@ -1,0 +1,45 @@
+# Builds the Windows x64 companion .exe, runs tests & self-check, and uploads Sonic-Windows-x64.exe.
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v5
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Run unit tests
+        run: cargo test --release
+      - name: Build release .exe
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Run self-check
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\target\x86_64-pc-windows-msvc\release\sonic.exe" -ArgumentList "--self-check" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "self-check failed with exit code $($p.ExitCode)" }
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\sonic.exe dist\Sonic-Windows-x64.exe
+      - name: Upload Windows .exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: Sonic-Windows-x64
+          path: windows/dist/Sonic-Windows-x64.exe
+          if-no-files-found: error
