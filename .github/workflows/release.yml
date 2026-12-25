@@ -261,7 +261,7 @@ jobs:
 
           | Platform | File | Description |
           | :--- | :--- | :--- |
-          | **macOS 15+ (Universal: Apple Silicon & Intel)** | **{dmg_name}** / **Sonic-macOS.dmg** | Drag-and-drop macOS installer disk image (versioned & stable alias) |
+          | **macOS 27+ (Universal: Apple Silicon & Intel)** | **{dmg_name}** / **Sonic-macOS.dmg** | Drag-and-drop macOS installer disk image (versioned & stable alias) |
           | **Windows 10/11 (x64)** | **Sonic-Windows-x64.exe** | Standalone native Rust + Win32 + Direct2D executable |
           | **Both Devices (Install Guide)** | **Sonic-Install-Guide.zip** | Zip archive with installation instructions for both macOS and Windows |
           {appcast_row}| **Checksums** | **SHA256SUMS.txt** | SHA-256 verification hashes for all downloads |
