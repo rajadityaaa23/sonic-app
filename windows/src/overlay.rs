@@ -694,13 +694,7 @@ impl AppState {
     }
 
     unsafe fn render_text(&self, w: f32, h: f32, alpha: f32) {
-        let Some(ref track) = self.track else {
-            return;
-        };
         let pad_x = 34.0;
-
-        let pos = track.extrapolated_position(Instant::now());
-        let active_idx = lyrics::active_line_index(&self.lines, pos);
 
         let Ok(brush_white) = self
             .rt
@@ -726,6 +720,54 @@ impl AppState {
         else {
             return;
         };
+
+        let Some(ref track) = self.track else {
+            let meta_w = to_wide("SONIC  •  READY");
+            self.rt.DrawText(
+                &meta_w,
+                &self.fmt_meta,
+                &rect_f(pad_x, 12.0, w - pad_x, 34.0),
+                &brush_meta,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            let title_w = to_wide("Sonic");
+            let title_rect = rect_f(pad_x, h * 0.28, w - pad_x, h * 0.64);
+            self.rt.DrawText(
+                &title_w,
+                &self.fmt_active,
+                &rect_f(
+                    title_rect.left + 1.5,
+                    title_rect.top + 1.5,
+                    title_rect.right + 1.5,
+                    title_rect.bottom + 1.5,
+                ),
+                &brush_shadow,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            self.rt.DrawText(
+                &title_w,
+                &self.fmt_active,
+                &title_rect,
+                &brush_white,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            let sub_w = to_wide("Play music in Spotify, Apple Music, or your browser");
+            self.rt.DrawText(
+                &sub_w,
+                &self.fmt_side,
+                &rect_f(pad_x, h * 0.62, w - pad_x, h - 18.0),
+                &brush_dim,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            return;
+        };
+
+        let pos = track.extrapolated_position(Instant::now());
+        let active_idx = lyrics::active_line_index(&self.lines, pos);
 
         // Top subtle track / artist eyebrow
         let meta = if track.artist.trim().is_empty() {
@@ -977,9 +1019,15 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         if let Some(state) = cell.borrow_mut().as_mut() {
                             state.visible = !state.visible;
                             if state.visible {
-                                state.target_alpha = if state.track.is_some() { 1.0 } else { 0.0 };
+                                state.target_alpha = 1.0;
+                                state.overlay_alpha = 1.0;
                                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                                 state.render();
+                                if state.track.as_ref().map(|t| t.is_playing).unwrap_or(false) {
+                                    state.kill_idle_timer();
+                                } else {
+                                    state.start_idle_timer();
+                                }
                                 state.sync_timers_with_state();
                             } else {
                                 state.sync_timers_with_state();
@@ -1006,9 +1054,15 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             if let Some(state) = cell.borrow_mut().as_mut() {
                                 state.visible = !state.visible;
                                 if state.visible {
-                                    state.target_alpha = if state.track.is_some() { 1.0 } else { 0.0 };
+                                    state.target_alpha = 1.0;
+                                    state.overlay_alpha = 1.0;
                                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                                     state.render();
+                                    if state.track.as_ref().map(|t| t.is_playing).unwrap_or(false) {
+                                        state.kill_idle_timer();
+                                    } else {
+                                        state.start_idle_timer();
+                                    }
                                     state.sync_timers_with_state();
                                 } else {
                                     state.sync_timers_with_state();
@@ -1172,8 +1226,17 @@ pub fn run_overlay() -> Result<()> {
 
         add_tray_icon(hwnd);
 
-        // Perform initial transparent present so the layered window starts cleanly hidden.
-        let _ = ShowWindow(hwnd, SW_HIDE);
+        // Briefly show a ready card on launch so the user immediately knows Sonic is running
+        // even before Spotify, Apple Music, or a browser starts playing.
+        APP_STATE.with(|cell| {
+            if let Some(state) = cell.borrow_mut().as_mut() {
+                state.overlay_alpha = 1.0;
+                state.target_alpha = 1.0;
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                state.render();
+                state.start_idle_timer();
+            }
+        });
 
         let worker = smtc::spawn_worker(hwnd.0 as isize, WM_APP_MEDIA_UPDATE, blur_radius, queue);
 

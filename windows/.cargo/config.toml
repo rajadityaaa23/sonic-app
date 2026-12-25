@@ -1,0 +1,4 @@
+# Statically link the MSVC C runtime so Sonic-Windows-x64.exe runs on clean
+# Windows 10/11 machines without requiring the Visual C++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
