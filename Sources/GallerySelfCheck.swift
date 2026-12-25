@@ -84,8 +84,8 @@ private func pinAndLayoutChecks() -> [String] {
     checks.check(runs == ["Kinetic type", "Motion scenes", "Phone screens"]
                  && styles.filter { $0.category == "Phone screens" }.allSatisfy(\.isPhoneScreen), "categories follow gallery order")
     // Sonic Studio shell geometry & Effects Store filters.
-    checks.check(StudioRoute.allCases.count == 8 && StudioLayout.railWidth == 216 && StudioLayout.inspectorWidth == 320,
-                 "studio: exposes 8 routes with 216px rail and 320px inspector")
+    checks.check(StudioRoute.allCases.count == 6 && StudioLayout.railWidth == 216 && StudioLayout.inspectorWidth == 320,
+                 "studio: exposes 6 routes with 216px rail and 320px inspector")
     checks.check(LyricStyle.money.capabilityBadges.contains("Artwork-reactive")
                  && LyricStyle.money.capabilityBadges.contains("Whole song")
                  && LyricStyle.map.capabilityBadges.contains("Map visuals")
@@ -95,11 +95,12 @@ private func pinAndLayoutChecks() -> [String] {
                  && LyricStyle.money.matches(capability: .artworkReactive)
                  && !LyricStyle.ship.matches(capability: .mapVisuals),
                  "studio: store search and capability filtering behave accurately")
-    checks.check(Diagnostics.galleryViews.contains("discover") && Diagnostics.galleryViews.contains("library")
-                 && Diagnostics.galleryViews.contains("lockscreen") && Diagnostics.galleryViews.contains("typography")
-                 && Diagnostics.galleryViews.contains("connections") && Diagnostics.galleryViews.contains("youtube-guide")
-                 && Diagnostics.galleryViews.contains("settings"),
-                 "studio: all routes are registered in Diagnostics.galleryViews")
+    checks.check(Diagnostics.galleryViews.contains("effects") && Diagnostics.galleryViews.contains("appearance")
+                 && Diagnostics.galleryViews.contains("lockscreen") && Diagnostics.galleryViews.contains("players")
+                 && Diagnostics.galleryViews.contains("features") && Diagnostics.galleryViews.contains("settings")
+                 && Diagnostics.galleryViews.contains("menubar")
+                 && Diagnostics.galleryViews.contains("discover") && Diagnostics.galleryViews.contains("youtube-guide"),
+                 "studio: all routes and menubar are registered in Diagnostics.galleryViews")
     checks.check(Diagnostics.size(from: "1200x760") == CGSize(width: 1200, height: 760) && Diagnostics.size(from: "wide") == nil,
                  "render size parsing")
     return checks.failures

@@ -152,9 +152,15 @@ pub fn compute_flow_words(
         }
     }
 
-    // Keep at most MAX_FLOW_WORDS closest to active focus (d = 0), preferring upcoming over deep trail.
+    // Keep at most MAX_FLOW_WORDS prioritized by visible words first (d > -0.36),
+    // then proximity to active focus (d = 0), preferring upcoming over deep trail.
     if candidates.len() > MAX_FLOW_WORDS {
         candidates.sort_by(|a, b| {
+            let a_visible = a.2 > -0.36;
+            let b_visible = b.2 > -0.36;
+            if a_visible != b_visible {
+                return b_visible.cmp(&a_visible);
+            }
             let score_a = if a.2 < 0.0 { a.2.abs() * 1.15 } else { a.2 };
             let score_b = if b.2 < 0.0 { b.2.abs() * 1.15 } else { b.2 };
             score_a.total_cmp(&score_b)
@@ -176,20 +182,19 @@ pub fn compute_flow_words(
             let blur = 1.1 * dp;
             (sc, y, op, blur, 0.0)
         } else {
-            let raw_exit = (-d).clamp(0.0, 1.28);
-            let exit_limit = if fullscreen { 1.28 } else { 1.22 };
-            let exit_norm = (raw_exit / exit_limit).clamp(0.0, 1.0);
+            // Outgoing words glide gently forward and fade out cleanly with no heavy blur or ghost streaks.
+            let exit_t = ((-d) / 1.28).clamp(0.0, 1.0);
+            let fade_t = ((-d) / 0.36).clamp(0.0, 1.0);
+            let fade = 1.0 - fade_t;
             let sc = if fullscreen {
-                1.0 + 0.82 * exit_norm.powf(1.25)
+                1.0 + 0.14 * exit_t.powf(1.1)
             } else {
-                1.0 + 0.48 * exit_norm.powf(1.25)
+                1.0 + 0.10 * exit_t.powf(1.1)
             };
-            let y_drop = if fullscreen { 0.30 } else { 0.22 };
-            let y = center_y + band_h * y_drop * exit_norm.powf(1.25);
-            let op = (1.0 - exit_norm).powf(0.90).clamp(0.0, 1.0);
-            let blur = 2.0 + 15.0 * exit_norm.powf(1.2);
-            let streak = ((raw_exit - 0.04) / 0.50).clamp(0.0, 1.0);
-            (sc, y, op, blur, streak)
+            let y_drop = if fullscreen { 0.10 } else { 0.08 };
+            let y = center_y + band_h * y_drop * exit_t.powf(1.05);
+            let op = (fade * fade * (3.0 - 2.0 * fade)).clamp(0.0, 1.0);
+            (sc, y, op, 0.0, 0.0)
         };
 
         // Dynamically bound horizontal width so long words never clip outside canvas bounds.
@@ -206,21 +211,19 @@ pub fn compute_flow_words(
             center_y_pos = center_y_pos.min(max_center_y);
         }
 
-        if opacity > 0.01 {
-            out.push(FlowWord {
-                text: text.to_string(),
-                word_index,
-                depth_offset: d,
-                center_x,
-                center_y: center_y_pos,
-                font_size: base_font,
-                scale,
-                opacity,
-                blur_radius,
-                radial_streak_strength,
-                is_active: d.abs() <= 0.25,
-            });
-        }
+        out.push(FlowWord {
+            text: text.to_string(),
+            word_index,
+            depth_offset: d,
+            center_x,
+            center_y: center_y_pos,
+            font_size: base_font,
+            scale,
+            opacity,
+            blur_radius,
+            radial_streak_strength,
+            is_active: d.abs() <= 0.25,
+        });
     }
 
     out
@@ -317,6 +320,34 @@ mod tests {
             compute_flow_words(&lines, last_end + 0.65, 1280.0, 720.0, true).is_empty(),
             "final word should have exited completely post-song"
         );
+    }
+
+    #[test]
+    fn outgoing_words_fade_out_cleanly_by_exit_depth() {
+        let lrc = "[00:00.05]faraq Samjha\n[00:01.00]to saras Varna Pitai\n";
+        let lines = parse_lrc_lines(lrc);
+        let mut saw_faded_outgoing = false;
+        for fs in [false, true] {
+            let (w, h) = if fs { (1440.0, 900.0) } else { (860.0, 220.0) };
+            for step in 0..=80 {
+                let t = step as f64 * 0.05;
+                for fw in compute_flow_words(&lines, t, w, h, fs) {
+                    if fw.depth_offset < -0.04 {
+                        assert_eq!(fw.blur_radius, 0.0, "outgoing '{}' must have zero blur", fw.text);
+                        assert_eq!(fw.radial_streak_strength, 0.0, "outgoing '{}' must have zero streak", fw.text);
+                        if fw.depth_offset <= -0.36 {
+                            saw_faded_outgoing = true;
+                            assert_eq!(
+                                fw.opacity, 0.0,
+                                "outgoing '{}' past d=-0.36 must have zero opacity (d={}, op={})",
+                                fw.text, fw.depth_offset, fw.opacity
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(saw_faded_outgoing, "test should exercise outgoing words past d=-0.36");
     }
 
     #[test]

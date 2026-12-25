@@ -119,8 +119,9 @@ func runSelfCheck() {
         check(false, "backdrop: failed to generate blurred backdrop for 64x64 input")
     }
     check(LockClockStyle.allCases.count == 10, "clock: exposes exactly 10 digital lock-screen clock styles")
-    check(GalleryMenu.lyricSettings.contains(.clock) && Diagnostics.galleryViews.contains("clock"),
-          "clock: exposed in bottom settings bar and --render-gallery views")
+    check(StudioRoute.allCases.contains(.lockScreen) && Diagnostics.galleryViews.contains("lockscreen")
+          && Diagnostics.galleryViews.contains("clock"),
+          "clock: exposed in Lock Screen studio route and --render-gallery views")
     check(LockClockFormat.timeString(hour: 0, minute: 5, use24Hour: false) == "12:05"
           && LockClockFormat.timeString(hour: 0, minute: 5, use24Hour: true) == "00:05"
           && LockClockFormat.timeString(hour: 12, minute: 30, use24Hour: false) == "12:30"
@@ -168,6 +169,29 @@ func runSelfCheck() {
           "supersonic cadence: densityRatio increases monotonically slow < mid < fast")
     check(slowCadence.streakFactor < fastCadence.streakFactor,
           "supersonic cadence: streakFactor scales up on fast verses")
+    // (a2) Particle amount slider scaling combined with automatic lyric-speed cadence
+    check(SupersonicLinesView.maxParticleCount(amountScale: 0.25) == 12
+          && SupersonicLinesView.maxParticleCount(amountScale: 1.0) == 48
+          && SupersonicLinesView.maxParticleCount(amountScale: 2.5) == 120
+          && SupersonicLinesView.maxParticleCount(amountScale: -1.0) == 0
+          && SupersonicLinesView.maxParticleCount(amountScale: 9.0) == 120
+          && SupersonicLinesView.maxParticleCount(amountScale: .nan) == 48,
+          "supersonic amount: maxParticleCount scales and clamps slider values safely")
+    let lowSlowCount = SupersonicLinesView.effectiveParticleCount(densityRatio: slowCadence.densityRatio, amountScale: 0.25)
+    let lowFastCount = SupersonicLinesView.effectiveParticleCount(densityRatio: fastCadence.densityRatio, amountScale: 0.25)
+    let defSlowCount = SupersonicLinesView.effectiveParticleCount(densityRatio: slowCadence.densityRatio, amountScale: 1.0)
+    let defMidCount = SupersonicLinesView.effectiveParticleCount(densityRatio: midCadence.densityRatio, amountScale: 1.0)
+    let defFastCount = SupersonicLinesView.effectiveParticleCount(densityRatio: fastCadence.densityRatio, amountScale: 1.0)
+    let highFastCount = SupersonicLinesView.effectiveParticleCount(densityRatio: fastCadence.densityRatio, amountScale: 2.5)
+    let nilHighCount = SupersonicLinesView.effectiveParticleCount(densityRatio: nilCadence.densityRatio, amountScale: 2.5)
+    check(nilHighCount == 0
+          && SupersonicLinesView.effectiveParticleCount(densityRatio: .nan, amountScale: 1.0) == 0
+          && SupersonicLinesView.effectiveParticleCount(densityRatio: .infinity, amountScale: 1.0) == 0
+          && SupersonicLinesView.effectiveParticleCount(densityRatio: 0.5, amountScale: .nan) == 24
+          && lowSlowCount < lowFastCount
+          && defSlowCount < defMidCount && defMidCount < defFastCount
+          && lowFastCount < defFastCount && defFastCount < highFastCount,
+          "supersonic amount: effective particle count scales with both slider amount and lyric speed")
     let phaseSamples = stride(from: 0.0, through: 3.6, by: 0.07).map {
         SupersonicSpeed.integratedPhaseTime(in: Diagnostics.sceneLyrics, at: $0)
     }
@@ -229,6 +253,52 @@ func runSelfCheck() {
     let boundedScales = sceneStates.allSatisfy { $0.scale > 0.15 && $0.scale < 3.0 && $0.fontSize >= 12.0 }
     check(sceneStates.count >= 2 && orderedByDepth && boundedScales,
           "aeroplane flow: renders non-overlapping depth-ordered words with bounded scales and font sizes")
+
+    // Aeroplane exit cleanliness: outgoing words carry zero radial ghost streak, zero blur smear,
+    // and fade to zero opacity cleanly once past d = -0.36.
+    let exitCheckStates = AeroplaneFlowModel.wordStates(
+        in: flowLyrics,
+        at: 1.35,
+        canvas: CGSize(width: 1440, height: 900),
+        band: 504,
+        scale: 1.0
+    )
+    let outgoingStates = exitCheckStates.filter { $0.depthOffset < 0 }
+    check(outgoingStates.allSatisfy { $0.radialStreakStrength == 0 && $0.blurRadius == 0 },
+          "aeroplane flow: outgoing words have zero radial streak and zero blur smear")
+    check(outgoingStates.filter { $0.depthOffset <= -0.36 }.allSatisfy { $0.opacity == 0 },
+          "aeroplane flow: outgoing words fade completely out by d = -0.36")
+
+    // OverlayRules: strict lock-screen-only gating so ambientFullscreen never overrides showWhenUnlocked == false.
+    check(OverlayRules.shouldShowWindow(locked: true, showWhenUnlocked: false, yielding: false)
+          && OverlayRules.shouldShowWindow(locked: true, showWhenUnlocked: false, yielding: true)
+          && !OverlayRules.shouldShowWindow(locked: false, showWhenUnlocked: false, yielding: false)
+          && OverlayRules.shouldShowWindow(locked: false, showWhenUnlocked: true, yielding: false)
+          && !OverlayRules.shouldShowWindow(locked: false, showWhenUnlocked: true, yielding: true),
+          "overlay rules: window visibility enforces lock-screen-only when showWhenUnlocked is off")
+    check(OverlayRules.shouldShowFullscreenBackdrop(locked: true, showWhenUnlocked: false, albumBackdrop: true, ambientFullscreen: false)
+          && !OverlayRules.shouldShowFullscreenBackdrop(locked: true, showWhenUnlocked: true, albumBackdrop: false, ambientFullscreen: true)
+          && !OverlayRules.shouldShowFullscreenBackdrop(locked: false, showWhenUnlocked: false, albumBackdrop: true, ambientFullscreen: true)
+          && !OverlayRules.shouldShowFullscreenBackdrop(locked: false, showWhenUnlocked: true, albumBackdrop: true, ambientFullscreen: false)
+          && OverlayRules.shouldShowFullscreenBackdrop(locked: false, showWhenUnlocked: true, albumBackdrop: false, ambientFullscreen: true),
+          "overlay rules: fullscreen backdrop requires ambientFullscreen AND showWhenUnlocked when unlocked, albumBackdrop when locked")
+    check(OverlayRules.isContentHidden(locked: false, idle: false, lockScreenHidden: false,
+                                       showWhenUnlocked: false, ambientFullscreen: true,
+                                       hideInFullscreen: false, fullscreenAppActive: false)
+          && !OverlayRules.isContentHidden(locked: true, idle: false, lockScreenHidden: false,
+                                           showWhenUnlocked: false, ambientFullscreen: false,
+                                           hideInFullscreen: true, fullscreenAppActive: true)
+          && OverlayRules.isContentHidden(locked: false, idle: false, lockScreenHidden: false,
+                                          showWhenUnlocked: true, ambientFullscreen: false,
+                                          hideInFullscreen: true, fullscreenAppActive: true)
+          && !OverlayRules.isContentHidden(locked: false, idle: false, lockScreenHidden: false,
+                                           showWhenUnlocked: true, ambientFullscreen: true,
+                                           hideInFullscreen: true, fullscreenAppActive: true),
+          "overlay rules: content opacity respects lock-screen-only, idle, lockScreenHidden, and hideInFullscreen")
+    check(!OverlayRules.shouldKeepScreenAwake(playing: true, keepScreenAwake: true, locked: false, showWhenUnlocked: false)
+          && OverlayRules.shouldKeepScreenAwake(playing: true, keepScreenAwake: true, locked: true, showWhenUnlocked: false)
+          && OverlayRules.shouldKeepScreenAwake(playing: true, keepScreenAwake: true, locked: false, showWhenUnlocked: true),
+          "overlay rules: keep screen awake only fires when overlay can actually be shown")
 
     // Word pictures
     check(WordVisuals.key("Burnin'") == "burnin" && WordVisuals.variants("burning").contains("burn") && WordVisuals.variants("eyes").contains("eye")

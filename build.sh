@@ -24,14 +24,14 @@ fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 if [ "${SONIC_UNIVERSAL:-0}" = "1" ]; then
     echo "Building Universal macOS binary (arm64 + x86_64)"
-    swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic-arm64" \
+    swiftc -O -swift-version 5 -target arm64-apple-macosx27.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic-arm64" \
         -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
-    swiftc -O -swift-version 5 -target x86_64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic-x86_64" \
+    swiftc -O -swift-version 5 -target x86_64-apple-macosx27.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic-x86_64" \
         -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
     lipo -create -output "$APP/Contents/MacOS/Sonic" "$APP/Contents/MacOS/Sonic-arm64" "$APP/Contents/MacOS/Sonic-x86_64"
     rm -f "$APP/Contents/MacOS/Sonic-arm64" "$APP/Contents/MacOS/Sonic-x86_64"
 else
-    swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic" \
+    swiftc -O -swift-version 5 -target arm64-apple-macosx27.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic" \
         -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 fi
 cp Info.plist "$APP/Contents/Info.plist"

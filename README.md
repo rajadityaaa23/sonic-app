@@ -6,7 +6,7 @@
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-E8EAF2?style=flat-square&labelColor=17162A" alt="MIT License"/></a>
-  <img src="https://img.shields.io/badge/macOS-15%2B-FF5F5E?style=flat-square&labelColor=17162A" alt="macOS 15+"/>
+  <img src="https://img.shields.io/badge/macOS-27%2B-FF5F5E?style=flat-square&labelColor=17162A" alt="macOS 27+"/>
   <img src="https://img.shields.io/badge/Windows-Rust%20%2B%20Direct2D-FFB36B?style=flat-square&labelColor=17162A" alt="Windows companion"/>
   <img src="https://img.shields.io/badge/Styles-24%20Live%20Scenes-E8EAF2?style=flat-square&labelColor=17162A" alt="24 Live Styles"/>
   <img src="https://img.shields.io/badge/Clocks-10%20Lock--Screen-E8EAF2?style=flat-square&labelColor=17162A" alt="10 Lock-Screen Clocks"/>
@@ -53,11 +53,12 @@ The goal is straightforward: anyone who listens to music on a computer should be
 
 | Capability | What you get |
 | :--- | :--- |
-| **24 Live Lyric Styles** | Three distinct families — **Kinetic type** (9), **Motion scenes** (9), and **Phone screens** (6) — each tuned to fill a balanced visual footprint at any screen size. |
-| **Album Cover Lock-Screen Backdrop** | Full-bleed blurred album artwork extending edge-to-edge behind the top notch and bottom login area (`AlbumBackdropView`), complete with live visibility and blur sliders, a palette-tinted drifting atmospheric orb, and a quick menu-bar toggle. |
+| **24 Live Lyric Styles** | Three distinct families — **Kinetic type** (9), **Motion scenes** (9), and **Phone screens** (6) — each tuned to fill a balanced visual footprint at any screen size, with clean Aeroplane exit fades. |
+| **Liquid Glass Studio (6 Routes)** | Rebuilt native macOS 27 Liquid Glass shell with a floating sidebar and six focused routes: **Effects**, **Appearance**, **Lock Screen**, **Players & Sync**, **Features**, and **Settings**. |
+| **Album Cover Lock-Screen Backdrop** | Full-bleed blurred album artwork extending edge-to-edge behind the top notch and bottom login area (`AlbumBackdropView`), complete with live visibility and blur sliders, a palette-tinted drifting atmospheric orb, configurable particle amount (`0.25x–2.5x`), and a quick popover toggle. |
 | **10 Real-Time Lock-Screen Clocks** | Ten handcrafted digital clock faces (`LockClockStyle`) — *Liquid Retina*, *Windows 11*, *Windows 10 Metro*, *Liquid Glass Outline*, *Stacked Poster*, *Classic Serif*, *Cyber Monospace*, *Retro LED*, *Minimal Pill*, and *Neon Vapor*. |
 | **Spotify, Apple Music & YouTube** | Automatic detection and playback polling for Spotify, Apple Music, and YouTube / YouTube Music in Google Chrome (no browser extension required), with artwork colour extraction (`ArtworkColorSync`). |
-| **Menu Bar First** | Lives quietly in the macOS menu bar with a monochrome vector template icon, one-click favourite styles, playback controls, and global keyboard shortcuts. |
+| **Minimal Liquid Glass Popover** | Quiet menu bar icon opening a compact `280px` Liquid Glass popover with an inline Show Lyrics switch, effect switcher, Drag/Reset placement, Copy/Export menu, Sleep Timer, **Backdrop / Ambient / Particles** quick-toggle pills, and inline **Size / Sync** steppers. |
 | **Word-Level Timing** | Highlights every word as it is sung, handles long held notes, instrumental gaps, and falls back gracefully when only line-level or unsynced lyrics are available. |
 | **Native Windows Overlay** | Standalone Rust + Win32 + Direct2D/DirectWrite + SMTC app in [`windows/`](windows/README.md) with LRCLIB time-synced lyrics, blurred foggy album-cover backdrop (`≤256 px`), bounded lyric cache (8 tracks), system tray controls, and ~0% idle CPU. |
 | **Auto-Updates & Self-Checks** | Integrated Sparkle updater with checksum-verified downloads, plus built-in `--self-check` and headless CLI frame/gallery renderers. |
@@ -67,31 +68,36 @@ The goal is straightforward: anyone who listens to music on a computer should be
 ## Screenshots
 
 <p align="center">
-  <img src="assets/window.png" alt="Sonic Studio Discover Effects Store showing Departure Board" width="100%"/>
+  <img src="assets/window.png" alt="Sonic Studio Effects view in native macOS 27 Liquid Glass" width="100%"/>
 </p>
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/window-clock.png" alt="Sonic Studio Lock Screen editor with album backdrop and 10 clock styles" width="100%"/><br/>
-      <sub><strong>Lock Screen Studio</strong> — live album backdrop, visibility &amp; blur sliders, and 10 real-time clocks</sub>
+      <img src="assets/window-clock.png" alt="Sonic Studio Lock Screen editor with album backdrop, particles, and 10 clock styles" width="100%"/><br/>
+      <sub><strong>Lock Screen</strong> — album backdrop, visibility &amp; blur sliders, particle amount, and 10 real-time clocks</sub>
     </td>
     <td width="50%" align="center">
-      <img src="assets/window-lockscreen.png" alt="Sonic Studio Library showing favourites and all 24 installed effects" width="100%"/><br/>
-      <sub><strong>Effects Library</strong> — pinned menu-bar favourites and all 24 installed effects</sub>
+      <img src="assets/window-lockscreen.png" alt="Sonic Studio Features view with display, lyric helper, and playback toggles" width="100%"/><br/>
+      <sub><strong>Features</strong> — display helpers, lyric options, and smart playback controls</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/window-size.png" alt="Sonic Studio Typography and Colours editor" width="100%"/><br/>
-      <sub><strong>Typography Studio</strong> — typeface picker, uniform scaling, and artwork-synced colours</sub>
+      <img src="assets/window-size.png" alt="Sonic Studio Appearance editor with typeface, scale, colour sync, and flow" width="100%"/><br/>
+      <sub><strong>Appearance</strong> — typeface picker, uniform scaling, artwork-synced colours, flow &amp; placement</sub>
     </td>
     <td width="50%" align="center">
-      <img src="assets/window-music.png" alt="Sonic Studio Connections and timing controls" width="100%"/><br/>
-      <sub><strong>Connections &amp; Timing</strong> — Spotify and Apple Music status cards plus global lyric timing</sub>
+      <img src="assets/window-music.png" alt="Sonic Studio Players & Sync view with Spotify, Apple Music, YouTube, and timing controls" width="100%"/><br/>
+      <sub><strong>Players &amp; Sync</strong> — Spotify, Apple Music, and YouTube status cards plus global lyric sync</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="assets/menubar.png" alt="Minimal 280px Liquid Glass Menu Bar Popover" width="340"/><br/>
+  <sub><strong>Menu Bar Popover (280px)</strong> — Show Lyrics switch, effect switcher, Drag/Reset, Copy/Export, Sleep Timer, Backdrop / Ambient / Particles pills, and inline Size / Sync steppers</sub>
+</p>
 
 ---
 
@@ -166,13 +172,13 @@ Download prebuilt releases directly from **[GitHub Releases](https://github.com/
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **macOS 15+ (Universal)** | **[Download `Sonic-macOS.dmg`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg)** | Universal (`arm64` + `x86_64`) build. Drag `Sonic.app` into `Applications`. First launch: right-click → Open or **System Settings → Privacy & Security → Open Anyway**. |
+| **macOS 27+ (Universal)** | **[Download `Sonic-macOS.dmg`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg)** | Universal (`arm64` + `x86_64`) Liquid Glass build. Drag `Sonic.app` into `Applications`. First launch: right-click → Open or **System Settings → Privacy & Security → Open Anyway**. |
 | **Windows 10/11 (x64)** | **[Download `Sonic-Windows-x64.exe`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Windows-x64.exe)** | Standalone native Rust + Win32 + Direct2D lyrics overlay with SMTC detection, LRCLIB synced lyrics, blurred album backdrop, and system tray controls. See [Code signing policy](#code-signing-policy). *(Current releases are unsigned: SmartScreen → **More info → Run anyway**.)* |
 | **Both Devices (Install Guide)** | **[Download `Sonic-Install-Guide.zip`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Install-Guide.zip)** | Zip archive containing full step-by-step installation instructions for both macOS and Windows ([`docs/INSTALL.md`](docs/INSTALL.md)). |
 
-### macOS (15+)
+### macOS (27+)
 
-**Build from source (macOS 15+ — pass `SONIC_UNIVERSAL=1` for `arm64` + `x86_64`):**
+**Build from source (macOS 27+ — pass `SONIC_UNIVERSAL=1` for `arm64` + `x86_64`):**
 
 ```bash
 git clone https://github.com/rajadityaaa23/sonic-app.git
@@ -223,23 +229,23 @@ Follow this step-by-step guide to go from download to live, word-by-word synced 
 4. Sonic appears in your menu bar and opens the **Sonic Studio** window.
 
 <p align="center">
-  <img src="assets/window.png" alt="Step 1 — Sonic Studio main window showing the Discover Effects Store" width="100%"/>
+  <img src="assets/window.png" alt="Step 1 — Sonic Studio main window showing the Liquid Glass Effects view" width="100%"/>
 </p>
 
 ### Step 2 — Connect Your Music Player
 
-Open **Connections** in the left navigation rail. You'll see live status cards for **Spotify**, **Apple Music**, and **YouTube** (Google Chrome), plus the global **Timing & Sync** slider and a shortcut to the dedicated **YouTube Setup** guide.
+Open **Players & Sync** in the floating Liquid Glass sidebar. You'll see live status cards for **Spotify**, **Apple Music**, and **YouTube** (Google Chrome), plus the global **Timing & Sync** slider and the dedicated **YouTube Setup** section.
 
 - **Spotify / Apple Music:** Open the app, click **Allow** when macOS asks for Automation permission, and play a song.
 - **YouTube / YouTube Music (Google Chrome):** No browser extension needed — continue to **Step 3** below.
 
 <p align="center">
-  <img src="assets/guide-connections.png" alt="Step 2 — Connections page with Spotify, Apple Music, YouTube cards, Timing & Sync, and YouTube Setup Guide button" width="100%"/>
+  <img src="assets/guide-connections.png" alt="Step 2 — Players & Sync page with Spotify, Apple Music, YouTube cards, Timing & Sync, and YouTube Setup" width="100%"/>
 </p>
 
 ### Step 3 — Set Up & Verify YouTube (Google Chrome)
 
-Open **YouTube Setup** in the left navigation rail (or click **Open Guide & Verify** from Connections).
+Switch to the **YouTube** section inside **Players & Sync**.
 
 1. **Open Google Chrome** (Sonic uses native macOS AppleScript — no extension required).
 2. In Chrome's top macOS menu bar, enable:
@@ -269,12 +275,12 @@ Once your player is connected, customize how lyrics appear:
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="assets/window-clock.png" alt="Lock Screen Studio with album cover backdrop and 10 clocks" width="100%"/><br/>
-      <sub><strong>Lock Screen Studio</strong> — toggle the Album Cover Backdrop, tune visibility &amp; blur, and choose from 10 clocks.</sub>
+      <img src="assets/window-clock.png" alt="Lock Screen settings with album cover backdrop, particles, and 10 clocks" width="100%"/><br/>
+      <sub><strong>Lock Screen</strong> — toggle the Album Cover Backdrop, tune visibility, blur &amp; particles, and choose from 10 clocks.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="assets/window-size.png" alt="Typography Studio with typeface, scale, and colour sync" width="100%"/><br/>
-      <sub><strong>Typography Studio</strong> — pick a typeface, adjust scale, and sync colours automatically from album art.</sub>
+      <img src="assets/window-size.png" alt="Appearance settings with typeface, scale, colour sync, and flow" width="100%"/><br/>
+      <sub><strong>Appearance</strong> — pick a typeface, adjust scale, sync colours from album art, and configure lyric flow.</sub>
     </td>
   </tr>
 </table>
@@ -303,7 +309,7 @@ build/Sonic.app/Contents/MacOS/Sonic --lyrics "Artist" "Song Title" 210
 # Render a single style frame at a specific timestamp (seconds)
 build/Sonic.app/Contents/MacOS/Sonic --render "Departure Board" out.png 11.4
 
-# Render the gallery window offscreen (views: discover, library, lockscreen, typography, connections, youtube-guide, settings, whatsnew, onboarding*)
+# Render the gallery window or popover offscreen (views: effects, appearance, lockscreen, players, features, settings, menubar, whatsnew, onboarding*)
 build/Sonic.app/Contents/MacOS/Sonic --render-gallery out.png lockscreen
 
 # Render a single shelf tile

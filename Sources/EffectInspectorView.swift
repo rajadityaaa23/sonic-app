@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Right docked live-preview inspector (`320px`, collapsible).
-/// Lets users preview and tweak any effect without changing their live overlay until they click Apply.
+/// Sleek docked Live Preview Pane (`320px`, collapsible on `.effects`).
+/// Focused strictly on previewing, stepping, starring, and applying an effect (plus contextual Map controls),
+/// with zero duplicated sliders or toggles from Appearance / Lock Screen / Players & Sync.
 struct EffectInspectorView: View {
     private enum Metrics {
         static let previewAspect: CGFloat = 1.56
@@ -19,37 +20,44 @@ struct EffectInspectorView: View {
         let style = model.inspectedStyle
         let isActive = settings.style == style
         let isPinned = settings.favouriteStyles.contains(style)
+        let paneShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
         VStack(spacing: 0) {
             inspectorHeader(isActive: isActive)
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+            PanelRule()
 
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                     livePreview(for: style)
-                    identityBlock(for: style, isActive: isActive)
-                    actionRow(for: style, isActive: isActive, isPinned: isPinned)
-                    Rectangle().fill(StudioPalette.hairline).frame(height: 1)
-                    quickControls(for: style)
-                    Rectangle().fill(StudioPalette.hairline).frame(height: 1)
-                    quickLinks
+                    identityBlock(for: style)
+                    actionControls(for: style, isActive: isActive, isPinned: isPinned)
+
+                    if style == .map {
+                        PanelRule()
+                        mapControls
+                    }
                 }
                 .padding(16)
             }
             .scrollIndicators(.never)
         }
         .frame(width: width)
-        .background(StudioPalette.inspector.opacity(0.92))
-        .overlay(alignment: .leading) {
-            Rectangle().fill(StudioPalette.hairline).frame(width: 1)
-        }
+        .frame(maxHeight: .infinity)
+        .studioGlassSurface(
+            in: paneShape,
+            tone: .clear,
+            fallbackFill: StudioPalette.inspector,
+            stroke: flat ? StudioPalette.hairline : nil
+        )
+        .shadow(color: .black.opacity(flat ? 0.25 : 0.18), radius: 16, y: 6)
     }
 
     private func inspectorHeader(isActive: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("Inspector")
+            Text("Live Preview")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(StudioPalette.textPrimary)
+
             HStack(spacing: 4) {
                 Circle()
                     .fill(model.suspended ? StudioPalette.textTertiary : StudioPalette.liveGreen)
@@ -67,7 +75,7 @@ struct EffectInspectorView: View {
             if isActive {
                 StudioBadge(
                     text: "Active",
-                    tint: StudioPalette.coral.opacity(0.16),
+                    tint: StudioPalette.coral.opacity(0.18),
                     foreground: StudioPalette.amber,
                     border: StudioPalette.hairlineAccent
                 )
@@ -93,18 +101,18 @@ struct EffectInspectorView: View {
         }
         .aspectRatio(Metrics.previewAspect, contentMode: .fit)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(StudioPalette.hairlineStrong, lineWidth: 1))
+        .overlay(shape.strokeBorder(StudioPalette.specularRim, lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
         .accessibilityHidden(true)
     }
 
-    private func identityBlock(for style: LyricStyle, isActive: Bool) -> some View {
+    private func identityBlock(for style: LyricStyle) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(style.category.uppercased())
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.8)
-                    .foregroundStyle(StudioPalette.amber.opacity(0.9))
+                    .foregroundStyle(StudioPalette.amber.opacity(0.92))
                 Spacer()
                 Text("\(Int((style.footprint * 100).rounded()))% footprint")
                     .font(.system(size: 10.5).monospacedDigit())
@@ -131,237 +139,97 @@ struct EffectInspectorView: View {
         }
     }
 
-    private func actionRow(for style: LyricStyle, isActive: Bool, isPinned: Bool) -> some View {
-        HStack(spacing: 8) {
-            if isActive {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(StudioPalette.liveGreen)
-                    Text("Applied Live")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(StudioPalette.textPrimary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(StudioPalette.liveGreen.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(StudioPalette.liveGreen.opacity(0.35), lineWidth: 1)
-                )
-            } else {
-                Button { model.apply(style) } label: {
-                    Label("Apply Effect", systemImage: "sparkles")
+    private func actionControls(for style: LyricStyle, isActive: Bool, isPinned: Bool) -> some View {
+        VStack(spacing: 10) {
+            StudioGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    if isActive {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(StudioPalette.liveGreen)
+                            Text("Applied Live")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(StudioPalette.textPrimary)
+                        }
                         .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background(
+                            StudioPalette.liveGreen.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(StudioPalette.liveGreen.opacity(0.38), lineWidth: 1)
+                        )
+                    } else {
+                        Button { model.apply(style) } label: {
+                            Label("Apply Effect", systemImage: "sparkles")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(StudioPrimaryButtonStyle())
+                    }
+
+                    StudioStarButton(pinned: isPinned, size: 34) {
+                        settings.toggleFavourite(style)
+                    }
                 }
-                .buttonStyle(StudioPrimaryButtonStyle())
             }
 
-            StudioStarButton(pinned: isPinned, size: 34) {
-                settings.toggleFavourite(style)
+            StudioGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button { model.step(-1) } label: {
+                        Label("Previous", systemImage: "chevron.left")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+
+                    Button { model.step(1) } label: {
+                        HStack(spacing: 4) {
+                            Text("Next")
+                            Image(systemName: "chevron.right")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                }
             }
         }
     }
 
-    private func quickControls(for style: LyricStyle) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("QUICK CONTROLS")
+    private var mapControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("MAP DISPLAY")
                 .font(.system(size: 10, weight: .semibold))
                 .tracking(0.9)
                 .foregroundStyle(StudioPalette.textTertiary)
 
-            // Scale slider
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Scale")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(StudioPalette.textPrimary)
-                    Spacer()
-                    Text("\(Int((settings.textScale * 100).rounded()))%")
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(StudioPalette.amber)
-                    if settings.textScale != 1.0 {
-                        Button("Reset") { settings.textScale = 1.0 }
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(StudioPalette.textSecondary)
-                            .buttonStyle(.plain)
-                    }
-                }
-                Slider(value: $settings.textScale, in: AppSettings.textScaleRange) { Text("Scale") }
-                    .adjustsWithScroll($settings.textScale, in: AppSettings.textScaleRange)
-                    .labelsHidden()
-                    .tint(StudioPalette.coral)
-            }
-
-            // Lyrics flow direction (Forward -> Backward or Backward -> Forward)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Lyrics Flow")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(StudioPalette.textPrimary)
-
-                HStack(spacing: 4) {
-                    ForEach(LyricFlowDirection.allCases) { direction in
-                        let selected = settings.lyricFlowDirection == direction
-                        Button {
-                            settings.lyricFlowDirection = direction
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: direction.symbol)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(direction.shortLabel)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(selected ? StudioPalette.textPrimary : StudioPalette.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 28)
-                            .background(
-                                selected ? StudioPalette.elevated : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(selected ? StudioPalette.hairlineAccent : .clear, lineWidth: 1)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .help(direction.subtitle)
-                        .accessibilityLabel(direction.rawValue)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(2)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
-            }
-
-            // Contextual Map controls
-            if style == .map {
+            StudioGlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     Button { settings.mapIn3D.toggle() } label: {
-                        Label(settings.mapIn3D ? "3D View" : "Flat View",
-                              systemImage: settings.mapIn3D ? "cube" : "map")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            settings.mapIn3D ? "3D View" : "Flat View",
+                            systemImage: settings.mapIn3D ? "cube" : "map"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
 
                     Button { settings.mapFillsDisplay.toggle() } label: {
-                        Label(settings.mapFillsDisplay ? "Fullscreen" : "Window",
-                              systemImage: settings.mapFillsDisplay ? "rectangle.inset.filled" : "macwindow")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            settings.mapFillsDisplay ? "Fullscreen" : "Window",
+                            systemImage: settings.mapFillsDisplay ? "rectangle.inset.filled" : "macwindow"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
                 }
-            }
-
-            // Standing timing nudge (preserves negated sign binding: later = -settings.syncOffset)
-            let later = Binding(get: { -settings.syncOffset }, set: { settings.syncOffset = -$0 })
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Global Timing")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(StudioPalette.textPrimary)
-                    Spacer()
-                    Text(PlayerSteps.offsetReadout(later.wrappedValue))
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(StudioPalette.textSecondary)
-                }
-                Slider(value: later, in: AppSettings.syncOffsetRange) { Text("Global Timing") }
-                    .adjustsWithScroll(later, in: AppSettings.syncOffsetRange)
-                    .labelsHidden()
-                    .tint(StudioPalette.amber)
-            }
-
-            // Ambient Fullscreen & Supersonic quick toggles
-            HStack(spacing: 8) {
-                Button { settings.ambientFullscreen.toggle() } label: {
-                    Label(settings.ambientFullscreen ? "Ambient On" : "Ambient Off",
-                          systemImage: settings.ambientFullscreen ? "rectangle.inset.filled" : "rectangle.dashed")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-
-                Button { settings.supersonicEffect.toggle() } label: {
-                    Label(settings.supersonicEffect ? "Particles On" : "Particles Off",
-                          systemImage: "sparkles")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-            }
-
-            // Step previous / next
-            HStack(spacing: 8) {
-                Button { model.step(-1) } label: {
-                    Label("Previous", systemImage: "chevron.left")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-
-                Button { model.step(1) } label: {
-                    HStack(spacing: 4) {
-                        Text("Next")
-                        Image(systemName: "chevron.right")
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
             }
         }
-    }
-
-    private var quickLinks: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("STUDIO SHORTCUTS")
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.9)
-                .foregroundStyle(StudioPalette.textTertiary)
-
-            quickLinkRow("Typography & Colors", subtitle: settings.font.rawValue, symbol: "textformat") {
-                model.navigate(to: .typography)
-            }
-            quickLinkRow("Lock Screen & Clocks", subtitle: settings.clockStyle.rawValue, symbol: "lock.display") {
-                model.navigate(to: .lockScreen)
-            }
-            quickLinkRow("Player Connections", subtitle: model.monitor.player ?? "Not connected", symbol: "waveform") {
-                model.navigate(to: .connections)
-            }
-        }
-    }
-
-    private func quickLinkRow(_ title: String, subtitle: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(StudioPalette.amber.opacity(0.9))
-                    .frame(width: 26, height: 26)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(StudioPalette.textPrimary)
-                    Text(subtitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(StudioPalette.textTertiary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(StudioPalette.textTertiary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
     }
 }
 
-/// Compact wrapping badge layout without requiring `Layout` complexity issues.
+/// Compact wrapping badge layout for the Live Preview Pane.
 private struct InspectorBadgeWrap: View {
     let badges: [String]
 

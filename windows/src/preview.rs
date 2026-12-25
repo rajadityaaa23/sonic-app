@@ -764,29 +764,12 @@ fn render_flow_words_rgba(
     flow: &[lyric_flow::FlowWord],
     fullscreen: bool,
 ) {
-    let vanish_x = w as f64 * 0.50;
-    let vanish_y = h as f64 * if fullscreen { 0.36 } else { 0.40 };
-
+    let _ = fullscreen;
     for fw in flow {
-        let size = (fw.font_size * fw.scale).max(6.0);
-        // Outgoing radial zoom-motion blur ghost trail
-        if fw.radial_streak_strength > 0.02 {
-            let dir_x = fw.center_x - vanish_x;
-            let dir_y = fw.center_y - vanish_y;
-            let streak = fw.radial_streak_strength;
-            for step_i in 1..=6 {
-                let frac = step_i as f64 / 6.0;
-                let gx = fw.center_x + dir_x * (0.28 * frac * streak);
-                let gscale = size * (1.0 + 0.14 * frac * streak);
-                let mut gy = fw.center_y + dir_y * (0.28 * frac * streak);
-                if !fullscreen {
-                    let max_gy = (h as f64 - 12.0 - 0.5 * gscale).max(fw.center_y);
-                    gy = gy.min(max_gy);
-                }
-                let ga = fw.opacity * streak * 0.30 * (1.0 - frac * 0.55);
-                draw_word_rgba(buf, w, h, &fw.text, gx, gy, gscale, [255, 250, 224], ga);
-            }
+        if fw.opacity <= 0.01 {
+            continue;
         }
+        let size = (fw.font_size * fw.scale).max(6.0);
 
         // Soft drop shadow
         if fw.depth_offset > -1.05 {
@@ -1039,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_flow_keeps_active_word_crisp_and_outgoing_word_visible_with_radial_streak() {
+    fn preview_flow_keeps_active_word_crisp_and_exits_cleanly_without_radial_streak() {
         let lines = sample_preview_lyrics();
         for &(t, active_word, exiting_word) in &[(0.70, "Samjha", "faraq"), (2.10, "ready", "hum")] {
             for fs in [false, true] {
@@ -1054,16 +1037,21 @@ mod tests {
                     "expected '{active_word}' to remain is_active at t={t} fs={fs} (d={})",
                     active.depth_offset
                 );
-                let exiting = flow
-                    .iter()
-                    .find(|fw| fw.text == exiting_word)
-                    .unwrap_or_else(|| panic!("missing exiting '{exiting_word}' at t={t} fs={fs}"));
-                assert!(
-                    exiting.opacity >= 0.15 && exiting.radial_streak_strength > 0.5,
-                    "expected exiting '{exiting_word}' visible with radial trail at t={t} fs={fs}: op={} streak={}",
-                    exiting.opacity,
-                    exiting.radial_streak_strength
-                );
+                if let Some(exiting) = flow.iter().find(|fw| fw.text == exiting_word) {
+                    assert!(
+                        exiting.radial_streak_strength == 0.0 && exiting.blur_radius == 0.0,
+                        "expected exiting '{exiting_word}' clean without blur/streak at t={t} fs={fs}: blur={} streak={}",
+                        exiting.blur_radius,
+                        exiting.radial_streak_strength
+                    );
+                    if exiting.depth_offset <= -0.36 {
+                        assert_eq!(
+                            exiting.opacity, 0.0,
+                            "expected exiting '{exiting_word}' faded completely out once past d=-0.36 at t={t} fs={fs}: d={} op={}",
+                            exiting.depth_offset, exiting.opacity
+                        );
+                    }
+                }
             }
         }
     }

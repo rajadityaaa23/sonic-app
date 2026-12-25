@@ -483,7 +483,6 @@ impl AppState {
     }
 
     unsafe fn apply_snapshot(&mut self, snap: MediaSnapshot) {
-        let was_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
         self.track = snap.track;
         let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
 
@@ -521,24 +520,17 @@ impl AppState {
             }
         }
 
-        if self.track.is_none() {
+        if self.track.is_none() || !is_playing {
+            self.kill_idle_timer();
             self.target_alpha = 0.0;
-            self.kill_idle_timer();
-            self.ensure_frame_timer();
-        } else if is_playing {
-            self.kill_idle_timer();
-            if self.visible {
-                self.target_alpha = 1.0;
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            if self.overlay_alpha > 0.005 {
                 self.ensure_frame_timer();
             }
-        } else if was_playing && !is_playing {
-            self.start_idle_timer();
-            if self.visible {
-                self.render();
-            }
-        } else if self.visible && self.overlay_alpha > 0.01 {
-            self.render();
+        } else if self.visible {
+            self.kill_idle_timer();
+            self.target_alpha = 1.0;
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            self.ensure_frame_timer();
         }
 
         self.sync_timers_with_state();
@@ -585,13 +577,14 @@ impl AppState {
         }
         let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
         let animating_alpha = (self.overlay_alpha - self.target_alpha).abs() > 0.005;
-        let animating_backdrop = self.backdrop_fade < 0.999;
+        let animating_backdrop = self.overlay_alpha > 0.005 && self.backdrop_fade < 0.999;
 
         if is_playing || animating_alpha || animating_backdrop {
             self.ensure_frame_timer();
         } else {
             self.kill_frame_timer();
-            if self.overlay_alpha <= 0.005 {
+            if self.overlay_alpha <= 0.005 && self.target_alpha <= 0.005 {
+                self.overlay_alpha = 0.0;
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
         }
@@ -682,13 +675,16 @@ impl AppState {
             self.render();
         } else {
             self.save_position_offset();
+            self.kill_idle_timer();
             if self.track.as_ref().map(|t| t.is_playing).unwrap_or(false) {
-                self.kill_idle_timer();
+                if self.visible {
+                    self.render();
+                }
             } else {
-                self.start_idle_timer();
-            }
-            if self.visible {
-                self.render();
+                self.target_alpha = 0.0;
+                if self.overlay_alpha > 0.005 {
+                    self.ensure_frame_timer();
+                }
             }
         }
         self.sync_timers_with_state();
@@ -748,6 +744,7 @@ impl AppState {
             }
         }
 
+        let should_show = self.visible && self.overlay_alpha > 0.005;
         let _ = SetWindowPos(
             self.hwnd,
             HWND_TOPMOST,
@@ -755,9 +752,9 @@ impl AppState {
             y,
             w,
             h,
-            SWP_NOACTIVATE | if self.visible { SWP_SHOWWINDOW } else { Default::default() },
+            SWP_NOACTIVATE | if should_show { SWP_SHOWWINDOW } else { Default::default() },
         );
-        if self.visible {
+        if should_show {
             self.render();
         }
     }
@@ -1187,12 +1184,10 @@ impl AppState {
             return;
         }
 
-        // Smooth continuous Z-depth flowing lyrics (with radial zoom-blur exit ghost passes).
+        // Smooth continuous Z-depth flowing lyrics (clean fade-out, no radial ghost streaks).
         let flow_words =
             lyric_flow::compute_flow_words(&self.lines, pos, w as f64, h as f64, self.fullscreen);
         let base_fmt_size = BASE_ACTIVE_FONT_PT * s;
-        let vanish_x = w * 0.50;
-        let vanish_y = h * if self.fullscreen { 0.36 } else { 0.40 };
 
         let Ok(flow_brush) = self
             .rt
@@ -1214,48 +1209,6 @@ impl AppState {
 
             let half_box_w = 0.5 * (w / rel_scale.max(0.25)).max(w);
             let half_box_h = 80.0 * s;
-
-            // Outgoing radial zoom-motion blur via multi-sample radial offset DrawText passes.
-            if fw.radial_streak_strength > 0.02 && !self.config.reduce_motion {
-                let dir_x = cx - vanish_x;
-                let dir_y = cy - vanish_y;
-                let streak = fw.radial_streak_strength as f32;
-                for step_i in 1..=5 {
-                    let frac = (step_i as f32) / 5.0;
-                    let sample_scale = rel_scale * (1.0 + 0.14 * frac * streak);
-                    let sx = cx + dir_x * (0.28 * frac * streak);
-                    let sy = cy + dir_y * (0.28 * frac * streak);
-                    let ghost_alpha = (word_alpha * streak * 0.32 * (1.0 - frac * 0.55)).clamp(0.0, 1.0);
-                    if ghost_alpha <= 0.008 {
-                        continue;
-                    }
-                    let m = Matrix3x2 {
-                        M11: sample_scale,
-                        M12: 0.0,
-                        M21: 0.0,
-                        M22: sample_scale,
-                        M31: sx * (1.0 - sample_scale),
-                        M32: sy * (1.0 - sample_scale),
-                    };
-                    self.rt.SetTransform(&m);
-                    flow_brush.SetColor(&color(1.0, 0.98, 0.88, ghost_alpha));
-                    let rect = rect_f(
-                        sx - half_box_w,
-                        sy - half_box_h,
-                        sx + half_box_w,
-                        sy + half_box_h,
-                    );
-                    self.rt.DrawText(
-                        &word_w,
-                        &self.fmt_active,
-                        &rect,
-                        &flow_brush,
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                    );
-                    self.rt.SetTransform(&identity_matrix());
-                }
-            }
 
             let m = Matrix3x2 {
                 M11: rel_scale,
@@ -1766,17 +1719,9 @@ pub fn run_overlay() -> Result<()> {
             update_available,
         );
 
-        // Briefly show a ready card on launch so the user immediately knows Sonic is running
-        // even before Spotify, Apple Music, or a browser starts playing.
-        APP_STATE.with(|cell| {
-            if let Some(state) = cell.borrow_mut().as_mut() {
-                state.overlay_alpha = 1.0;
-                state.target_alpha = 1.0;
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                state.render();
-                state.start_idle_timer();
-            }
-        });
+        // Start hidden so the fullscreen overlay only appears automatically while music is
+        // actively playing, and fades away automatically as soon as playback stops.
+        let _ = ShowWindow(hwnd, SW_HIDE);
 
         let worker = smtc::spawn_worker(hwnd.0 as isize, WM_APP_MEDIA_UPDATE, blur_radius, queue);
 

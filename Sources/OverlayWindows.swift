@@ -51,6 +51,80 @@ final class LockScreenSpace {
     }
 }
 
+/// Single source of truth for overlay window visibility, fullscreen backdrop gating,
+/// content opacity, and screen-awake behavior. Covered by SelfCheck.swift.
+enum OverlayRules {
+    /// Whether the overlay window should be ordered front on a display.
+    /// When unlocked, `ambientFullscreen` never overrides `showWhenUnlocked == false`.
+    static func shouldShowWindow(
+        locked: Bool,
+        showWhenUnlocked: Bool,
+        yielding: Bool
+    ) -> Bool {
+        if locked { return true }
+        return showWhenUnlocked && !yielding
+    }
+
+    /// Whether the full-bleed water-animated album cover backdrop should render.
+    /// When unlocked, requires BOTH `showWhenUnlocked` AND `ambientFullscreen`.
+    static func shouldShowFullscreenBackdrop(
+        locked: Bool,
+        showWhenUnlocked: Bool,
+        albumBackdrop: Bool,
+        ambientFullscreen: Bool
+    ) -> Bool {
+        if locked { return albumBackdrop }
+        return showWhenUnlocked && ambientFullscreen
+    }
+
+    /// Whether the overlay content opacity is 0 (hidden).
+    static func isContentHidden(
+        locked: Bool,
+        idle: Bool,
+        lockScreenHidden: Bool,
+        showWhenUnlocked: Bool,
+        ambientFullscreen: Bool,
+        hideInFullscreen: Bool,
+        fullscreenAppActive: Bool
+    ) -> Bool {
+        if idle { return true }
+        if locked { return lockScreenHidden }
+        if !showWhenUnlocked { return true }
+        if !ambientFullscreen && hideInFullscreen && fullscreenAppActive { return true }
+        return false
+    }
+
+    /// Whether the display should be prevented from sleeping while music plays.
+    static func shouldKeepScreenAwake(
+        playing: Bool,
+        keepScreenAwake: Bool,
+        locked: Bool,
+        showWhenUnlocked: Bool
+    ) -> Bool {
+        playing && keepScreenAwake && (locked || showWhenUnlocked)
+    }
+
+    /// Whether playback visuals justify keeping the TimelineView animation running.
+    static func hasPlaybackVisual(
+        hasTrack: Bool,
+        locked: Bool,
+        showWhenUnlocked: Bool,
+        albumBackdrop: Bool,
+        ambientFullscreen: Bool,
+        extraTrackBadge: Bool,
+        extraProgressBar: Bool
+    ) -> Bool {
+        guard hasTrack else { return false }
+        let backdrop = shouldShowFullscreenBackdrop(
+            locked: locked,
+            showWhenUnlocked: showWhenUnlocked,
+            albumBackdrop: albumBackdrop,
+            ambientFullscreen: ambientFullscreen
+        )
+        return extraTrackBadge || extraProgressBar || backdrop
+    }
+}
+
 /// One transparent, click-through, full-screen lyrics window per enabled display.
 final class OverlayController {
     /// Just under the very top, so lyrics show over other apps and, through `LockScreenSpace`, the lock screen.
@@ -59,13 +133,17 @@ final class OverlayController {
     private let settings: AppSettings
     private let makeContent: (UInt32) -> AnyView
     private let makeToggleContent: (() -> AnyView)?
+    private let makeBadgeContent: (() -> AnyView)?
     private let lockScreenSpace = LockScreenSpace()
     private var windows: [UInt32: NSWindow] = [:]
     private var toggleWindows: [UInt32: NSWindow] = [:]
+    private var badgeWindows: [UInt32: NSWindow] = [:]
     /// The display whose overlay steps aside while the Sonic window is in use on it.
     var yieldingDisplay: UInt32?
     /// True when playback has paused/stopped past the grace delay, so interactive lock-screen controls hide.
     var isIdle = false
+    /// Whether the interactive bottom-left player window should currently be shown.
+    var showBadgeWindow = false
 
     static func shouldShowToggle(locked: Bool, idle: Bool, yielding: Bool) -> Bool {
         locked && !idle && !yielding
@@ -73,10 +151,12 @@ final class OverlayController {
 
     init(settings: AppSettings,
          makeContent: @escaping (UInt32) -> AnyView,
-         makeToggleContent: (() -> AnyView)? = nil) {
+         makeToggleContent: (() -> AnyView)? = nil,
+         makeBadgeContent: (() -> AnyView)? = nil) {
         self.settings = settings
         self.makeContent = makeContent
         self.makeToggleContent = makeToggleContent
+        self.makeBadgeContent = makeBadgeContent
         if lockScreenSpace == nil { log("lock screen: private window-server calls unavailable, overlay will only show when unlocked") }
     }
 
@@ -97,6 +177,10 @@ final class OverlayController {
             window.orderOut(nil)
             toggleWindows[id] = nil
         }
+        for (id, window) in badgeWindows where wanted[id] == nil {
+            window.orderOut(nil)
+            badgeWindows[id] = nil
+        }
         for (id, screen) in wanted {
             if let window = windows[id] {
                 window.setFrame(screen.frame, display: true)
@@ -110,6 +194,14 @@ final class OverlayController {
                     toggle.setFrame(frame, display: true)
                 } else {
                     toggleWindows[id] = makeToggleWindow(on: screen, frame: frame, content: makeToggleContent())
+                }
+            }
+            if let makeBadgeContent {
+                let frame = badgeFrame(on: screen)
+                if let badge = badgeWindows[id] {
+                    badge.setFrame(frame, display: true)
+                } else {
+                    badgeWindows[id] = makeToggleWindow(on: screen, frame: frame, content: makeBadgeContent())
                 }
             }
         }
@@ -143,9 +235,15 @@ final class OverlayController {
 
     func applyVisibility(locked: Bool) {
         for (id, window) in windows {
-            guard locked || settings.showWhenUnlocked || settings.ambientFullscreen, id != yieldingDisplay else {
+            let visible = OverlayRules.shouldShowWindow(
+                locked: locked,
+                showWhenUnlocked: settings.showWhenUnlocked,
+                yielding: id == yieldingDisplay
+            )
+            guard visible else {
                 window.orderOut(nil)
                 toggleWindows[id]?.orderOut(nil)
+                badgeWindows[id]?.orderOut(nil)
                 continue
             }
             lockScreenSpace?.adopt(window)
@@ -159,7 +257,24 @@ final class OverlayController {
                     toggle.orderOut(nil)
                 }
             }
+            // The interactive bottom-left player card (with seek slider) stays clickable without making the overlay block clicks.
+            if let badge = badgeWindows[id] {
+                if showBadgeWindow && !isIdle && id != yieldingDisplay {
+                    lockScreenSpace?.adopt(badge)
+                    badge.orderFrontRegardless()
+                } else {
+                    badge.orderOut(nil)
+                }
+            }
         }
+    }
+
+    private func badgeFrame(on screen: NSScreen) -> NSRect {
+        let width: CGFloat = 350
+        let height: CGFloat = 132
+        let marginX: CGFloat = 12
+        let marginY: CGFloat = 10
+        return NSRect(x: screen.frame.minX + marginX, y: screen.frame.minY + marginY, width: width, height: height)
     }
 
     private func toggleFrame(on screen: NSScreen) -> NSRect {
@@ -175,6 +290,7 @@ final class OverlayController {
         window.hasShadow = false
         window.isMovable = false
         window.ignoresMouseEvents = false
+        window.acceptsMouseMovedEvents = true
         window.isReleasedWhenClosed = false
         window.canBecomeVisibleWithoutLogin = true
         window.level = NSWindow.Level(rawValue: Self.level.rawValue + 1)

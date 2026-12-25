@@ -246,10 +246,17 @@ struct LyricOverlayView: View {
     @ObservedObject var presence: OverlayPresence
     /// The display this overlay covers; nil in tools that draw it without a screen.
     var display: UInt32?
+    /// When false, the bottom-left player card is hosted in its own interactive window so its seek slider can be dragged.
+    var embedBadge = true
 
     var body: some View {
         GeometryReader { geometry in
-            let showFullscreenBackdrop = (presence.locked && settings.albumBackdrop) || settings.ambientFullscreen
+            let showFullscreenBackdrop = OverlayRules.shouldShowFullscreenBackdrop(
+                locked: presence.locked,
+                showWhenUnlocked: settings.showWhenUnlocked,
+                albumBackdrop: settings.albumBackdrop,
+                ambientFullscreen: settings.ambientFullscreen
+            )
             let pausedPlayback = !monitor.isPlaying || presence.idle || (presence.locked && presence.lockScreenHidden)
             ZStack {
                 if showFullscreenBackdrop, let backdrop = artwork.rawBackdrop ?? artwork.blurredBackdrop {
@@ -269,7 +276,15 @@ struct LyricOverlayView: View {
                 }
                 // Redrawing every frame is only needed while lyrics or active playback visuals can be seen; otherwise the overlay costs nothing.
                 let activePlayback = monitor.isPlaying && !isYielding && !presence.idle && !(presence.locked && presence.lockScreenHidden)
-                let hasPlaybackVisual = monitor.track != nil && (settings.extraTrackBadge || settings.extraProgressBar || (presence.locked && settings.albumBackdrop) || settings.ambientFullscreen)
+                let hasPlaybackVisual = OverlayRules.hasPlaybackVisual(
+                    hasTrack: monitor.track != nil,
+                    locked: presence.locked,
+                    showWhenUnlocked: settings.showWhenUnlocked,
+                    albumBackdrop: settings.albumBackdrop,
+                    ambientFullscreen: settings.ambientFullscreen,
+                    extraTrackBadge: settings.extraTrackBadge,
+                    extraProgressBar: settings.extraProgressBar
+                )
                 let animate = activePlayback && (engine.lyrics != nil || hasPlaybackVisual)
                 let adaptiveShadow = settings.extraAdaptiveContrast ? min(0.85, max(0.32, artwork.backdropLuminance * 0.95)) : 0.32
                 TimelineView(.animation(paused: !animate)) { timeline in
@@ -290,7 +305,8 @@ struct LyricOverlayView: View {
                                 cadence: cadence,
                                 phaseTime: phaseTime,
                                 isPlaying: monitor.isPlaying,
-                                originYRatio: showFullscreenBackdrop ? 0.38 : 0.42
+                                originYRatio: showFullscreenBackdrop ? 0.38 : 0.42,
+                                amountScale: settings.particleAmount
                             )
                             .frame(width: geometry.size.width, height: geometry.size.height)
                         }
@@ -318,7 +334,7 @@ struct LyricOverlayView: View {
                         }
 
                         // Track badge & optional progress bar (anchored bottom-left, away from lock-screen toggle & notch)
-                        if (settings.extraTrackBadge || settings.extraProgressBar), let track = monitor.track {
+                        if embedBadge, (settings.extraTrackBadge || settings.extraProgressBar), let track = monitor.track {
                             Group {
                                 if settings.extraTrackBadge {
                                     TrackBadgeView(
@@ -335,9 +351,9 @@ struct LyricOverlayView: View {
                                     )
                                 } else {
                                     ProgressBarView(position: position, duration: track.duration)
-                                        .padding(.horizontal, 12)
+                                        .padding(.horizontal, 14)
                                         .padding(.vertical, 8)
-                                        .background(.ultraThinMaterial.opacity(0.65), in: Capsule())
+                                        .modifier(GlassSurface(shape: Capsule(), tint: StudioPalette.glassTintDark))
                                 }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -357,8 +373,16 @@ struct LyricOverlayView: View {
             }
         }
         .ignoresSafeArea()
-        // Fades away quickly when music stops, hidden via bottom-right lock-screen button, or fullscreen app active.
-        .opacity(presence.idle || (presence.locked && presence.lockScreenHidden) || (!presence.locked && !settings.ambientFullscreen && settings.extraHideInFullscreen && presence.hiddenForFullscreen) ? 0 : 1)
+        // Fades away quickly when music stops, locked-screen button hides it, unlocked mode is off, or fullscreen app active.
+        .opacity(OverlayRules.isContentHidden(
+            locked: presence.locked,
+            idle: presence.idle,
+            lockScreenHidden: presence.lockScreenHidden,
+            showWhenUnlocked: settings.showWhenUnlocked,
+            ambientFullscreen: settings.ambientFullscreen,
+            hideInFullscreen: settings.extraHideInFullscreen,
+            fullscreenAppActive: presence.hiddenForFullscreen
+        ) ? 0 : 1)
         .animation(.easeInOut(duration: 0.30), value: presence.idle)
         .animation(.easeInOut(duration: 0.25), value: presence.lockScreenHidden)
         .animation(.easeInOut(duration: 0.25), value: presence.hiddenForFullscreen)
@@ -366,6 +390,64 @@ struct LyricOverlayView: View {
     }
 
     private var isYielding: Bool { display.map(presence.yielding.contains) ?? false }
+}
+
+/// Interactive bottom-left Now Playing card window with a draggable seek slider.
+struct FloatingTrackBadgeWindowView: View {
+    @ObservedObject var engine: LyricEngine
+    @ObservedObject var monitor: NowPlayingMonitor
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var artwork: ArtworkColorSync
+    @ObservedObject var presence: OverlayPresence
+
+    var body: some View {
+        let hidden = OverlayRules.isContentHidden(
+            locked: presence.locked,
+            idle: presence.idle,
+            lockScreenHidden: presence.lockScreenHidden,
+            showWhenUnlocked: settings.showWhenUnlocked,
+            ambientFullscreen: settings.ambientFullscreen,
+            hideInFullscreen: settings.extraHideInFullscreen,
+            fullscreenAppActive: presence.hiddenForFullscreen
+        )
+        Group {
+            if !hidden, (settings.extraTrackBadge || settings.extraProgressBar), let track = monitor.track {
+                TimelineView(.animation(paused: !monitor.isPlaying || presence.idle)) { timeline in
+                    let position = min(max(0, monitor.anchor.position(at: timeline.date)), max(0, track.duration))
+                    let clock = timeline.date.timeIntervalSinceReferenceDate
+                    if settings.extraTrackBadge {
+                        TrackBadgeView(
+                            artwork: artwork.rawBackdrop ?? artwork.blurredBackdrop,
+                            blurredArtwork: artwork.blurredBackdrop,
+                            palette: artwork.palette,
+                            track: track,
+                            showProgress: settings.extraProgressBar,
+                            position: position,
+                            duration: track.duration,
+                            isPlaying: monitor.isPlaying,
+                            reduceMotion: settings.reduceMotion,
+                            clock: clock,
+                            onSeek: { engine.seek(to: $0) }
+                        )
+                    } else {
+                        ProgressBarView(
+                            position: position,
+                            duration: track.duration,
+                            onSeek: { engine.seek(to: $0) }
+                        )
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .modifier(GlassSurface(shape: Capsule(), tint: StudioPalette.glassTintDark, interactive: true))
+                    }
+                }
+                .padding(.leading, 16)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: presence.idle)
+        .animation(.easeInOut(duration: 0.25), value: presence.lockScreenHidden)
+    }
 }
 
 /// The little picture that accompanies a word in the "Visual" styles.

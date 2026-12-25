@@ -3,7 +3,7 @@ import Foundation
 
 /// Decides whether a lyrics-database entry is the same song as the playing track.
 enum TrackMatch {
-    static let durationToleranceSeconds = 3.0
+    static let durationToleranceSeconds = 6.0
 
     static func sameSong(title: String, artists: [String], as track: Track) -> Bool {
         let wanted = LyricsParsing.normalize(track.title)
@@ -89,18 +89,40 @@ actor LyricsProvider {
     }
 
     private let session: URLSession
+    private let netEaseSession: URLSession
     private let cacheDirectory: URL
+    /// When `music.163.com` times out or fails, pause querying it for 5 minutes so songs never stall.
+    private var netEaseCooldownUntil: Date?
+    private static let netEaseCooldownSeconds: TimeInterval = 300
+    private var inFlightPrefetch: Set<String> = []
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForRequest = 10
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
-        configuration.httpAdditionalHeaders = ["User-Agent": "Sonic/0.2"]
+        configuration.httpAdditionalHeaders = ["User-Agent": "Sonic/0.6.0"]
         session = URLSession(configuration: configuration)
+
+        let netEaseConfig = URLSessionConfiguration.ephemeral
+        netEaseConfig.timeoutIntervalForRequest = 2.0
+        netEaseConfig.httpShouldSetCookies = false
+        netEaseConfig.httpCookieAcceptPolicy = .never
+        netEaseConfig.httpAdditionalHeaders = ["User-Agent": "Sonic/0.6.0"]
+        netEaseSession = URLSession(configuration: netEaseConfig)
+
         cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             // v2: songs found before English-letter versions were preferred are looked up once more.
             .appendingPathComponent("Sonic/Lyrics/v2", isDirectory: true)
+    }
+
+    private func isNetEaseAvailable() -> Bool {
+        guard let until = netEaseCooldownUntil else { return true }
+        if Date() >= until {
+            netEaseCooldownUntil = nil
+            return true
+        }
+        return false
     }
 
     func lyrics(for track: Track) async -> TimedLyrics? {
@@ -108,12 +130,25 @@ actor LyricsProvider {
             log("lyrics: cache hit (\(cached.tier.rawValue), \(cached.words.count) words)")
             return cached
         }
-        let netEase = await fromNetEase(track)
+
+        // Run NetEase (with short timeout + circuit breaker) and LRCLIB concurrently so a slow/blocked
+        // NetEase never delays or cancels LRCLIB lookup.
+        let tryNetEase = isNetEaseAvailable()
+        async let netEaseTask: (lyrics: TimedLyrics?, reachable: Bool) = tryNetEase
+            ? fromNetEase(track)
+            : (nil, false)
+        async let lrcLibTask: (entries: [String], reachable: Bool) = lrcLibEntries(track)
+
+        let (entries, lrcLibReachable) = await lrcLibTask
+        let netEase = await netEaseTask
+
+        if tryNetEase && !netEase.reachable {
+            netEaseCooldownUntil = Date().addingTimeInterval(Self.netEaseCooldownSeconds)
+            log("lyrics: music.163.com unreachable; cooling down for \(Int(Self.netEaseCooldownSeconds))s")
+        }
+
         var found = netEase.lyrics
-        var lrcLibReachable = true
         if found.map(LyricsScript.isSouthAsian) ?? true {
-            let (entries, reachable) = await lrcLibEntries(track)
-            lrcLibReachable = reachable
             if let roman = entries.first(where: { LyricsScript.isRoman($0) }),
                let lyrics = interpolated(roman, track: track, source: "LRCLIB, in English letters") {
                 found = lyrics
@@ -125,11 +160,21 @@ actor LyricsProvider {
             log("lyrics: nothing usable for \(track.artist) — \(track.title)")
             return nil
         }
-        // Estimated timing that was only used because NetEase was unreachable is not kept, so the
-        // next play gets another chance at true word-level lyrics.
-        // Nor are lyrics kept while an English-letter version could not be looked for.
-        if (found.tier == .wordLevel || netEase.reachable) && lrcLibReachable { writeCache(found, track) }
+        // Cache immediately whenever LRCLIB or NetEase succeeds so repeat plays never stall waiting on the network.
+        if found.tier == .wordLevel || lrcLibReachable || netEase.reachable {
+            writeCache(found, track)
+        }
         return found
+    }
+
+    /// Pre-warms disk cache for an upcoming track without delaying the current song.
+    func prefetch(for track: Track) async -> TimedLyrics? {
+        if let cached = readCache(track) { return cached }
+        let key = "\(track.artist)|\(track.title)|\(Int(track.duration.rounded()))"
+        guard !inFlightPrefetch.contains(key) else { return nil }
+        inFlightPrefetch.insert(key)
+        defer { inFlightPrefetch.remove(key) }
+        return await lyrics(for: track)
     }
 
     // MARK: Sources
@@ -140,7 +185,7 @@ actor LyricsProvider {
             .trimmingCharacters(in: .whitespaces) ?? ""
         let wantedTitle = LyricsParsing.normalize(track.title)
         let query = ["s": "\(primaryArtist) \(wantedTitle)", "type": "1", "limit": "30", "offset": "0"]
-        guard let response = await get(Self.netEaseSearch, query, as: NetEaseSearch.self) else { return (nil, false) }
+        guard let response = await get(Self.netEaseSearch, query, as: NetEaseSearch.self, using: netEaseSession) else { return (nil, false) }
         let candidates = (response.result?.songs ?? [])
             .filter { song in
                 TrackMatch.durationMatches(song.seconds, track)
@@ -161,7 +206,7 @@ actor LyricsProvider {
         for song in candidates.prefix(Self.maxCandidateProbes) {
             let lyricQuery = ["id": String(song.id), "cp": "false", "lv": "0", "kv": "0", "tv": "0", "rv": "0",
                               "yv": "0", "ytv": "0", "yrv": "0"]
-            guard let lyric = await get(Self.netEaseLyric, lyricQuery, as: NetEaseLyric.self) else {
+            guard let lyric = await get(Self.netEaseLyric, lyricQuery, as: NetEaseLyric.self, using: netEaseSession) else {
                 reachable = false
                 continue
             }
@@ -175,26 +220,52 @@ actor LyricsProvider {
         return (lineLevelFallback.flatMap { interpolated($0, track: track, source: "NetEase") }, reachable)
     }
 
+    /// Strips noisy subtitle/session tags (e.g. ` - Red Bull 64 Bars`, ` (Remastered)`) for fallback queries.
+    private static func cleanedTitleFallback(_ title: String) -> String {
+        var result = title
+        for separator in [" - ", " – ", " — "] {
+            if let range = result.range(of: separator) {
+                let left = result[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+                if !left.isEmpty { result = left; break }
+            }
+        }
+        if let paren = result.range(of: "(") {
+            let left = result[..<paren.lowerBound].trimmingCharacters(in: .whitespaces)
+            if !left.isEmpty { result = left }
+        }
+        return result.trimmingCharacters(in: .whitespaces)
+    }
+
     /// Every synced LRCLIB version of the track, closest in length first. LRCLIB's own search is strict about the
     /// artist ("Maanu, Annural Khalid" can find nothing where "Maanu" has the song, and an English-letter version may be
     /// credited differently), so with no match, or no version in English letters, it is asked again by title alone and
     /// `TrackMatch` decides which entries are the same song.
     private func lrcLibEntries(_ track: Track) async -> (entries: [String], reachable: Bool) {
         var reachable = true
-        func matching(_ query: [String: String]) async -> [LRCLibEntry] {
-            guard let found = await get(Self.lrcLibSearch, query, as: [LRCLibEntry].self) else {
+        func matching(_ query: [String: String], relaxedTitle: String? = nil) async -> [LRCLibEntry] {
+            guard let found = await get(Self.lrcLibSearch, query, as: [LRCLibEntry].self, using: session) else {
                 reachable = false
                 return []
             }
+            let targetTrack = relaxedTitle.map { Track(title: $0, artist: track.artist, duration: track.duration) } ?? track
             return found.filter { entry in
-                entry.syncedLyrics?.isEmpty == false && TrackMatch.durationMatches(entry.duration ?? 0, track)
-                    && TrackMatch.sameSong(title: entry.trackName ?? "", artists: [entry.artistName ?? ""], as: track)
+                entry.syncedLyrics?.isEmpty == false && TrackMatch.durationMatches(entry.duration ?? 0, targetTrack)
+                    && TrackMatch.sameSong(title: entry.trackName ?? "", artists: [entry.artistName ?? ""], as: targetTrack)
             }
         }
         var entries = await matching(["track_name": track.title, "artist_name": track.artist])
         if !entries.contains(where: { LyricsScript.isRoman($0.syncedLyrics ?? "") }) {
             let known = Set(entries.compactMap(\.syncedLyrics))
             entries += await matching(["track_name": track.title]).filter { !known.contains($0.syncedLyrics ?? "") }
+        }
+        if entries.isEmpty {
+            let fallbackTitle = Self.cleanedTitleFallback(track.title)
+            if !fallbackTitle.isEmpty, fallbackTitle.lowercased() != track.title.lowercased() {
+                entries = await matching(["track_name": fallbackTitle, "artist_name": track.artist], relaxedTitle: fallbackTitle)
+                if entries.isEmpty {
+                    entries = await matching(["track_name": fallbackTitle], relaxedTitle: fallbackTitle)
+                }
+            }
         }
         // The artist's own version first, then the closest in length.
         let artist = LyricsParsing.normalize(track.artist)
@@ -207,18 +278,25 @@ actor LyricsProvider {
     }
 
     private func interpolated(_ lrc: String, track: Track, source: String) -> TimedLyrics? {
+        if let enhanced = LyricsParsing.parseEnhancedLRC(lrc) {
+            let words = LyricsParsing.dropTranslationLines(enhanced, track: track)
+            if !words.isEmpty {
+                log("lyrics: word-level via \(source) enhanced LRC (\(words.count) words)")
+                return TimedLyrics(tier: .wordLevel, words: words)
+            }
+        }
         let words = LyricsParsing.dropTranslationLines(LyricsParsing.interpolate(LyricsParsing.parseLineLevel(lrc)), track: track)
         guard !words.isEmpty else { return nil }
         log("lyrics: interpolated from \(source) line-level (\(words.count) words)")
         return TimedLyrics(tier: .interpolated, words: words)
     }
 
-    private func get<Response: Decodable>(_ url: String, _ query: [String: String], as type: Response.Type) async -> Response? {
+    private func get<Response: Decodable>(_ url: String, _ query: [String: String], as type: Response.Type, using urlSession: URLSession) async -> Response? {
         guard var components = URLComponents(string: url) else { return nil }
         components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let requestURL = components.url else { return nil }
         do {
-            let (data, response) = try await session.data(from: requestURL)
+            let (data, response) = try await urlSession.data(from: requestURL)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 log("lyrics: HTTP failure from \(components.host ?? url)")
                 return nil

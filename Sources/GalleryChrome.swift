@@ -1,44 +1,50 @@
 import SwiftUI
 
-// The window's shared look: glass surfaces, the five button styles, and the small controls built from them.
+// Shared Liquid Glass surfaces, button styles, and compact controls with offscreen `flatGlass` parity.
 
 private struct FlatGlassKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
-    /// Draw glass surfaces as flat grey. For the offscreen render tool only: a bitmap of a window that is
-    /// not on screen cannot capture glass or materials, and the surfaces would simply be missing.
+    /// Draw glass surfaces as opaque translucent dark fills. Used by offscreen render diagnostics
+    /// (`--render-gallery`, `--render-scene`) because `ImageRenderer` and `cacheDisplay` cannot
+    /// capture live system Liquid Glass or backdrop materials.
     var flatGlass: Bool {
         get { self[FlatGlassKey.self] }
         set { self[FlatGlassKey.self] = newValue }
     }
 }
 
-/// Liquid glass where the system has it, a thin material with a hairline edge where it does not.
+/// Native macOS 27 Liquid Glass surface with automatic `@Environment(\.flatGlass)` offscreen parity.
 struct GlassSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     var tint: Color?
     var interactive = false
+    var clear = false
     @Environment(\.flatGlass) private var flat
 
     func body(content: Content) -> some View {
         if flat {
             content
-                .background(Color(white: 0.2).opacity(0.86), in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 1))
-        } else if #available(macOS 26.0, *) {
-            content.glassEffect(Glass.regular.tint(tint).interactive(interactive), in: shape)
+                .background {
+                    ZStack {
+                        shape.fill(Color(red: 0.082, green: 0.089, blue: 0.132).opacity(0.92))
+                        if let tint {
+                            shape.fill(tint.opacity(0.32))
+                        }
+                        shape.fill(StudioPalette.topSheen)
+                    }
+                }
+                .overlay(shape.strokeBorder(StudioPalette.specularRim, lineWidth: 1))
         } else {
-            content
-                .background(tint ?? .clear, in: shape)
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 1))
+            let base = clear ? Glass.clear : Glass.regular
+            content.glassEffect(base.tint(tint).interactive(interactive), in: shape)
         }
     }
 }
 
-/// The shape and type of the large capsule buttons.
+/// The shape and type of large capsule buttons.
 struct PillLabel: ViewModifier {
     static let height: CGFloat = 44
 
@@ -53,60 +59,130 @@ struct PillLabel: ViewModifier {
     }
 }
 
-/// White content that dims while pressed; for the bare chevrons.
+/// White content that dims while pressed; for bare chevrons.
 struct FadeButtonStyle: ButtonStyle {
     let rest: Double
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(.white).opacity(configuration.isPressed ? rest * 0.55 : rest)
-    }
-}
-
-struct GlassPillStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .modifier(PillLabel())
             .foregroundStyle(.white)
-            .modifier(GlassSurface(shape: Capsule()))
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? rest * 0.55 : rest)
+            .animation(StudioMotion.press, value: configuration.isPressed)
     }
 }
 
-struct PrimaryPillStyle: ButtonStyle {
+/// Capsule Liquid Glass secondary button style with offscreen `flatGlass` parity.
+struct GlassPillStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .modifier(PillLabel())
-            .foregroundStyle(.black)
-            .background(Color.white.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            .contentShape(Capsule())
+        Face(configuration: configuration)
     }
-}
-
-/// The small grey capsule used inside panels (Reset and the player fixes).
-struct QuietButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
 
     private struct Face: View {
         let configuration: Configuration
+        @Environment(\.flatGlass) private var flat
         @Environment(\.isEnabled) private var enabled
 
         var body: some View {
-            configuration.label
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.white.opacity(enabled ? 0.9 : 0.35))
-                .lineLimit(1)
-                .padding(.horizontal, 11)
-                .frame(height: 26)
-                .background(Color.white.opacity(configuration.isPressed ? 0.2 : enabled ? 0.12 : 0.05), in: Capsule())
-                .contentShape(Capsule())
+            if flat {
+                Button(action: configuration.trigger) {
+                    configuration.label
+                        .modifier(PillLabel())
+                        .foregroundStyle(.white.opacity(enabled ? 0.95 : 0.4))
+                        .modifier(GlassSurface(shape: Capsule()))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button(action: configuration.trigger) {
+                    configuration.label
+                        .modifier(PillLabel())
+                        .foregroundStyle(.white.opacity(enabled ? 0.96 : 0.42))
+                }
+                .buttonStyle(.glass(Glass.regular.tint(StudioPalette.glassTintControl).interactive()))
+                .buttonBorderShape(.capsule)
+            }
         }
     }
 }
 
-/// A bare icon that shrinks a touch when pressed and fades when it cannot be used.
+/// Capsule Liquid Glass prominent button style with offscreen `flatGlass` parity.
+struct PrimaryPillStyle: PrimitiveButtonStyle {
+    var tint: Color = StudioPalette.coral
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, tint: tint)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let tint: Color
+        @Environment(\.flatGlass) private var flat
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            if flat {
+                Button(action: configuration.trigger) {
+                    configuration.label
+                        .modifier(PillLabel())
+                        .foregroundStyle(StudioPalette.brandInk)
+                        .background(StudioPalette.brandHorizontal.opacity(enabled ? 1.0 : 0.38), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button(action: configuration.trigger) {
+                    configuration.label
+                        .modifier(PillLabel())
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .tint(tint)
+            }
+        }
+    }
+}
+
+/// Compact Liquid Glass capsule button used inside panels (Reset and player recovery actions).
+struct QuietButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.flatGlass) private var flat
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            if flat {
+                Button(action: configuration.trigger) {
+                    configuration.label
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(enabled ? 0.92 : 0.36))
+                        .lineLimit(1)
+                        .padding(.horizontal, 11)
+                        .frame(height: 26)
+                        .background(Color.white.opacity(enabled ? 0.12 : 0.05), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(enabled ? 0.16 : 0.06), lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button(action: configuration.trigger) {
+                    configuration.label
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(enabled ? 0.92 : 0.38))
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 22)
+                }
+                .buttonStyle(.glass(Glass.regular.tint(StudioPalette.glassTintControl).interactive()))
+                .buttonBorderShape(.capsule)
+            }
+        }
+    }
+}
+
+/// A bare icon that shrinks slightly when pressed and fades when disabled.
 struct DimWhenDisabledStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
 
@@ -118,7 +194,7 @@ struct DimWhenDisabledStyle: ButtonStyle {
             configuration.label
                 .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.35)
                 .scaleEffect(configuration.isPressed ? 0.94 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .animation(StudioMotion.press, value: configuration.isPressed)
         }
     }
 }
@@ -131,41 +207,6 @@ struct Hoverable<Content: View>: View {
 
     var body: some View {
         content(hover.control == id).onHover { hover.setControl(id, hovered: $0) }
-    }
-}
-
-/// Where each button of the bottom bar is, so its panel can unfold from it.
-struct MenuButtonBounds: PreferenceKey {
-    static let defaultValue: [GalleryMenu: SwiftUI.Anchor<CGRect>] = [:]
-
-    static func reduce(value: inout [GalleryMenu: SwiftUI.Anchor<CGRect>], nextValue: () -> [GalleryMenu: SwiftUI.Anchor<CGRect>]) {
-        value.merge(nextValue()) { $1 }
-    }
-}
-
-/// A text button in the bottom bar that opens a panel.
-struct MenuButton: View {
-    static let height: CGFloat = 30
-
-    let title: String
-    let isOpen: Bool
-    let hover: GalleryHover
-    let action: () -> Void
-
-    var body: some View {
-        Hoverable(id: "menu.\(title)", hover: hover) { hovered in
-            Button(action: action) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(isOpen || hovered ? 1 : 0.8))
-                    .padding(.horizontal, 13)
-                    .frame(height: Self.height)
-                    .background(Color.white.opacity(isOpen ? 0.18 : hovered ? 0.08 : 0), in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isOpen ? .isSelected : [])
-        }
     }
 }
 
@@ -184,8 +225,14 @@ struct PanelRow<Content: View>: View {
                     .padding(.horizontal, 12)
                     .frame(height: 38)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(selected ? 0.16 : hovered ? 0.08 : 0),
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(
+                        Color.white.opacity(selected ? 0.16 : hovered ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(selected ? StudioPalette.hairlineStrong : .clear, lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -202,24 +249,35 @@ struct SettingSwitch: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(StudioPalette.textPrimary)
                 if let detail {
-                    Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55))
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(StudioPalette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            // Without this the text and the spacer split the row evenly and the detail wraps early.
             .layoutPriority(1)
             Spacer(minLength: 8)
-            Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().controlSize(.small)
+            Toggle(title, isOn: isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+                .tint(StudioPalette.coral)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
 struct PanelRule: View {
-    var body: some View { Rectangle().fill(.white.opacity(0.1)).frame(height: 1) }
+    var body: some View {
+        Rectangle()
+            .fill(StudioPalette.hairline)
+            .frame(height: 1)
+    }
 }
 
 /// The small print at the foot of a panel.
@@ -229,15 +287,15 @@ struct PanelNote: View {
     var body: some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(StudioPalette.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
+            .padding(.top, 6)
             .padding(.horizontal, 4)
     }
 }
 
-/// Stars a style as a favourite, or unstars it; favourites are what the menu bar menu lists.
+/// Stars a style as a favourite, or unstars it.
 struct FavouriteButton: View {
     static let tileSize: CGFloat = 28
     static let heroSize: CGFloat = 44
@@ -253,24 +311,40 @@ struct FavouriteButton: View {
         Button(action: action) {
             Image(systemName: pinned ? "star.fill" : "star")
                 .font(.system(size: size * Self.glyphScale, weight: .semibold))
-                .foregroundStyle(pinned ? .black : .white)
+                .foregroundStyle(pinned ? StudioPalette.brandInk : .white)
                 .frame(width: size, height: size)
-                .background { backing }
+                .modifier(FavouriteButtonSurfaceModifier(pinned: pinned, glass: glass))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .animation(StudioMotion.snappy, value: pinned)
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(pinned ? .isSelected : [])
     }
+}
 
-    @ViewBuilder private var backing: some View {
+private struct FavouriteButtonSurfaceModifier: ViewModifier {
+    let pinned: Bool
+    let glass: Bool
+    @Environment(\.flatGlass) private var flat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
         if pinned {
-            Circle().fill(.white)
+            if flat {
+                content.background(Circle().fill(.white))
+            } else {
+                content.glassEffect(Glass.regular.tint(StudioPalette.amber).interactive(), in: Circle())
+            }
         } else if glass {
-            Color.clear.modifier(GlassSurface(shape: Circle()))
+            content.modifier(GlassSurface(shape: Circle(), interactive: true))
         } else {
-            Circle().fill(.black.opacity(0.55)).overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+            content.background {
+                Circle()
+                    .fill(.black.opacity(0.55))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+            }
         }
     }
 }

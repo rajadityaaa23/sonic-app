@@ -1,9 +1,338 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Color Panel Helper
+
+/// Points the shared system colour panel at one of the three lyric colours.
+final class LyricColorPanel: NSObject {
+    static let shared = LyricColorPanel()
+
+    private let settings = AppSettings.shared
+    private var slot: ColorSlot?
+
+    func pick(_ slot: ColorSlot) {
+        self.slot = slot
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = true
+        panel.color = settings.storedColor(slot)
+        panel.setTarget(self)
+        panel.setAction(#selector(changed(_:)))
+        panel.title = "Sonic — \(slot.title)"
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func changed(_ sender: NSColorPanel) {
+        guard let slot else { return }
+        if settings.autoSyncColors { settings.autoSyncColors = false }
+        settings.setColor(sender.color, for: slot)
+    }
+}
+
+// MARK: - Appearance Studio (Consolidated Typography, Scale, Colors, Flow & Placement)
+
+struct AppearanceStudioView: View {
+    @ObservedObject var model: GalleryModel
+    @ObservedObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            typePreviewStrip
+            fontGridCard
+            scaleCard
+            colorsCard
+            motionAndPlacementCard
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 32)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var typePreviewStrip: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                StudioBadge(
+                    text: settings.font.rawValue,
+                    tint: StudioPalette.coral.opacity(0.18),
+                    foreground: StudioPalette.amber,
+                    border: StudioPalette.hairlineAccent
+                )
+                StudioBadge(text: "\(Int((settings.textScale * 100).rounded()))% scale")
+                if settings.autoSyncColors {
+                    StudioBadge(
+                        text: "Album-synced colors",
+                        tint: StudioPalette.indigo.opacity(0.22),
+                        foreground: .white.opacity(0.88),
+                        border: StudioPalette.indigo.opacity(0.45)
+                    )
+                }
+                Spacer()
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Who taught")
+                    .foregroundStyle(Color(nsColor: settings.color(.secondary)))
+                Text("the rain")
+                    .foregroundStyle(Color(nsColor: settings.color(.highlight)))
+                Text("to keep time?")
+                    .foregroundStyle(Color(nsColor: settings.color(.text)))
+            }
+            .font(Font(settings.font.font(size: min(40, max(20, 28 * settings.textScale))) as CTFont))
+            .lineLimit(1)
+            .minimumScaleFactor(0.55)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        }
+        .padding(20)
+        .studioGlassCard(cornerRadius: StudioLayout.largeCardCorner, tone: .elevated, stroke: StudioPalette.hairlineStrong)
+    }
+
+    private var fontGridCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StudioSectionHeader("Typeface", subtitle: "Applied to kinetic type & motion scene effects")
+            let cols = [GridItem(.adaptive(minimum: 152, maximum: 230), spacing: 10)]
+            LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                ForEach(LyricFont.allCases, id: \.self) { font in
+                    let selected = settings.font == font
+                    let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    Button { settings.font = font } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Aa")
+                                    .font(Font(font.font(size: 22) as CTFont))
+                                    .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textPrimary)
+                                Text(font.rawValue)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(StudioPalette.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(StudioPalette.amber)
+                            }
+                        }
+                        .padding(12)
+                        .studioGlassSurface(
+                            in: shape,
+                            tone: selected ? .elevated : .tinted(StudioPalette.glassTintControl),
+                            interactive: true,
+                            fallbackFill: selected ? StudioPalette.elevated : Color.white.opacity(0.03),
+                            stroke: selected ? StudioPalette.hairlineAccent : StudioPalette.hairline,
+                            lineWidth: selected ? 1.5 : 1
+                        )
+                        .contentShape(shape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            if settings.style.isPhoneScreen {
+                PanelNote(text: "Phone-screen effects keep their native system typeface regardless of selection.")
+            }
+        }
+        .padding(18)
+        .studioGlassCard()
+    }
+
+    private var scaleCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            StudioSectionHeader("Size & Scale", subtitle: "Uniformly scales every effect around its calibrated footprint")
+            HStack(spacing: 12) {
+                Image(systemName: "textformat")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(StudioPalette.textTertiary)
+                Slider(value: $settings.textScale, in: AppSettings.textScaleRange) { Text("Size of the style") }
+                    .adjustsWithScroll($settings.textScale, in: AppSettings.textScaleRange)
+                    .labelsHidden()
+                    .tint(StudioPalette.coral)
+                Image(systemName: "textformat")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(StudioPalette.textPrimary)
+            }
+            HStack {
+                Text("\(Int((settings.textScale * 100).rounded()))%")
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(StudioPalette.amber)
+                Spacer()
+                Button("Reset to 100%") { settings.textScale = 1.0 }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    .disabled(settings.textScale == 1.0)
+            }
+        }
+        .padding(18)
+        .studioGlassCard()
+    }
+
+    private var colorsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StudioSectionHeader("Colour Palette", subtitle: "Sync automatically with album art or hand-pick each slot")
+            SettingSwitch(
+                title: "Colours from the album cover",
+                detail: "Updates automatically whenever a new track starts.",
+                isOn: $settings.autoSyncColors
+            )
+            PanelRule()
+
+            StudioGlassContainer(spacing: 12) {
+                HStack(spacing: 12) {
+                    ForEach(ColorSlot.allCases, id: \.self) { slot in
+                        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        Button { LyricColorPanel.shared.pick(slot) } label: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(nsColor: settings.color(slot)))
+                                    .background(Circle().fill(.black))
+                                    .frame(width: 26, height: 26)
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(slot.title)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(StudioPalette.textPrimary)
+                                    Text("Click to pick")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(StudioPalette.textTertiary)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(11)
+                            .studioGlassSurface(
+                                in: shape,
+                                tone: .tinted(StudioPalette.glassTintControl),
+                                interactive: true,
+                                fallbackFill: StudioPalette.elevated,
+                                stroke: StudioPalette.hairline
+                            )
+                            .contentShape(shape)
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(settings.autoSyncColors ? 0.52 : 1.0)
+                    }
+                }
+            }
+
+            HStack {
+                Button("Reset colors") { settings.resetColors() }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                Spacer()
+            }
+            if settings.style.isPhoneScreen {
+                PanelNote(text: "Phone-screen effects supply their own colours and ignore custom palettes.")
+            }
+        }
+        .padding(18)
+        .studioGlassCard()
+    }
+
+    private var motionAndPlacementCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StudioSectionHeader("Motion & Placement", subtitle: "Control lyrics depth flow and where lyrics sit on screen")
+
+            // Lyrics Flow direction
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Lyrics Flow")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(StudioPalette.textPrimary)
+
+                StudioGlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(LyricFlowDirection.allCases) { direction in
+                            let selected = settings.lyricFlowDirection == direction
+                            let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            Button { settings.lyricFlowDirection = direction } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: direction.symbol)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textTertiary)
+                                    VStack(alignment: .leading, spacing: 1.5) {
+                                        Text(direction.rawValue)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(StudioPalette.textPrimary)
+                                        Text(direction.subtitle)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(StudioPalette.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(StudioPalette.amber)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .studioGlassSurface(
+                                    in: shape,
+                                    tone: selected ? .elevated : .tinted(StudioPalette.glassTintControl),
+                                    interactive: true,
+                                    fallbackFill: selected ? StudioPalette.elevated : StudioPalette.card,
+                                    stroke: selected ? StudioPalette.hairlineAccent : StudioPalette.hairline,
+                                    lineWidth: selected ? 1.5 : 1
+                                )
+                                .contentShape(shape)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+
+            PanelRule()
+
+            // Position on Screen (Drag Position / Done Moving + Reset Position)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text("Position on Screen")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(StudioPalette.textPrimary)
+                    Text(settings.lyricOffset == .zero
+                         ? "Centered in the default lyric band. Drag to reposition across all displays."
+                         : "Custom screen position saved. Reset anytime to return to center.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(StudioPalette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+
+                StudioGlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            model.togglePlacement()
+                        } label: {
+                            Label(
+                                model.placementActive ? "Done Moving" : "Drag Position",
+                                systemImage: model.placementActive ? "checkmark" : "arrow.up.and.down.and.arrow.left.and.right"
+                            )
+                        }
+                        .buttonStyle(
+                            StudioGlassProminentButtonStyle(
+                                compact: true,
+                                tint: model.placementActive ? StudioPalette.liveGreen : StudioPalette.coral
+                            )
+                        )
+                        .fixedSize()
+
+                        Button("Reset Position") {
+                            model.resetPlacement()
+                        }
+                        .buttonStyle(StudioGlassButtonStyle(compact: true))
+                        .disabled(settings.lyricOffset == .zero)
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .studioGlassCard()
+    }
+}
+
 // MARK: - Lock Screen Studio
 
-/// Full-page Lock Screen editor: live clock/backdrop preview, album cover backdrop controls, 10-clock picker grid, and display toggles.
 struct LockScreenStudioView: View {
     @ObservedObject var settings: AppSettings
 
@@ -51,11 +380,11 @@ struct LockScreenStudioView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.white.opacity(0.68))
                     Text("LOCK SCREEN PREVIEW")
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(1.1)
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.white.opacity(0.68))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3.5)
@@ -75,11 +404,11 @@ struct LockScreenStudioView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 214)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(StudioPalette.hairlineStrong, lineWidth: 1))
+        .overlay(shape.strokeBorder(StudioPalette.specularRim, lineWidth: 1))
     }
 
     private var backdropCard: some View {
-        let backdropControlsActive = settings.albumBackdrop || settings.ambientFullscreen
+        let backdropControlsActive = settings.albumBackdrop || (settings.showWhenUnlocked && settings.ambientFullscreen)
         return VStack(alignment: .leading, spacing: 14) {
             StudioSectionHeader("Album Cover Backdrop", subtitle: "Full-bleed artwork tinted behind your lock-screen lyrics & clock")
             SettingSwitch(
@@ -88,11 +417,15 @@ struct LockScreenStudioView: View {
                 isOn: $settings.albumBackdrop
             )
             SettingSwitch(
-                title: "Ambient Fullscreen mode",
-                detail: "Keep the full-bleed water album cover backdrop & particles active when unlocked too.",
+                title: "Ambient Fullscreen",
+                detail: settings.showWhenUnlocked
+                    ? "Keep the full-bleed water album cover backdrop & particles active when unlocked too."
+                    : "Requires \"Show lyrics when unlocked too\" to be turned on.",
                 isOn: $settings.ambientFullscreen
             )
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+            .opacity(settings.showWhenUnlocked ? 1 : 0.45)
+            .disabled(!settings.showWhenUnlocked)
+            PanelRule()
 
             HStack(spacing: 20) {
                 studioSlider(
@@ -112,7 +445,7 @@ struct LockScreenStudioView: View {
             .disabled(!backdropControlsActive)
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private func clockPickerCard(now: Date) -> some View {
@@ -127,6 +460,7 @@ struct LockScreenStudioView: View {
             LazyVGrid(columns: cols, alignment: .leading, spacing: 12) {
                 ForEach(LockClockStyle.allCases, id: \.self) { clock in
                     let selected = settings.clockStyle == clock
+                    let cardShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                     Button { settings.clockStyle = clock } label: {
                         VStack(alignment: .leading, spacing: 10) {
                             ZStack {
@@ -163,13 +497,15 @@ struct LockScreenStudioView: View {
                             }
                         }
                         .padding(10)
-                        .background(selected ? StudioPalette.elevated : Color.white.opacity(0.03),
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(selected ? StudioPalette.hairlineAccent : StudioPalette.hairline, lineWidth: selected ? 1.5 : 1)
+                        .studioGlassSurface(
+                            in: cardShape,
+                            tone: selected ? .elevated : .tinted(StudioPalette.glassTintControl),
+                            interactive: true,
+                            fallbackFill: selected ? StudioPalette.elevated : Color.white.opacity(0.03),
+                            stroke: selected ? StudioPalette.hairlineAccent : StudioPalette.hairline,
+                            lineWidth: selected ? 1.5 : 1
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(cardShape)
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -177,12 +513,12 @@ struct LockScreenStudioView: View {
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private var behaviorAndDisplaysCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            StudioSectionHeader("Display & Behavior", subtitle: "Where and when Sonic renders lyrics")
+            StudioSectionHeader("Display, Particles & Screens", subtitle: "Where and how Sonic renders overlays and airflow lines")
             SettingSwitch(
                 title: "Show lyrics when unlocked too",
                 detail: "Turn off to keep lyrics strictly on the lock screen.",
@@ -195,11 +531,19 @@ struct LockScreenStudioView: View {
             )
             SettingSwitch(
                 title: "Supersonic speed lines",
-                detail: "Airflow streaks appear automatically during fast lyrics.",
+                detail: "Airflow streaks scale automatically with lyric speed — from calm drift to full burst.",
                 isOn: $settings.supersonicEffect
             )
+            studioSlider(
+                title: "Particle amount",
+                valueLabel: "\(Int((settings.particleAmount * 100).rounded()))%",
+                value: $settings.particleAmount,
+                range: AppSettings.particleAmountRange
+            )
+            .opacity(settings.supersonicEffect ? 1 : 0.42)
+            .disabled(!settings.supersonicEffect)
 
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+            PanelRule()
 
             Text("ACTIVE DISPLAYS")
                 .font(.system(size: 10, weight: .semibold))
@@ -221,7 +565,7 @@ struct LockScreenStudioView: View {
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private var displays: [(id: UInt32, name: String)] {
@@ -250,208 +594,97 @@ struct LockScreenStudioView: View {
     }
 }
 
-// MARK: - Typography Studio
+// MARK: - Players & Sync Studio (Consolidated Connections, Timing & YouTube Setup)
 
-/// Full-page Typography & Colors editor: live type strip, font cards, scale slider, and artwork-synced colour palette.
-struct TypographyStudioView: View {
+struct PlayersSyncStudioView: View {
+    @ObservedObject var model: GalleryModel
     @ObservedObject var settings: AppSettings
+    @Environment(\.flatGlass) private var flat
+    @Namespace private var playersNamespace
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            typePreviewStrip
-            fontGridCard
-            scaleCard
-            colorsCard
+            sectionPicker
+                .padding(.horizontal, 24)
+                .padding(.top, 18)
+
+            if model.playersSection == .connections {
+                connectionsContent
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 32)
+            } else {
+                YouTubeGuideView(model: model)
+                    .padding(.top, -16)
+            }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var typePreviewStrip: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                StudioBadge(text: settings.font.rawValue, tint: StudioPalette.coral.opacity(0.16),
-                            foreground: StudioPalette.amber, border: StudioPalette.hairlineAccent)
-                StudioBadge(text: "\(Int((settings.textScale * 100).rounded()))% scale")
-                if settings.autoSyncColors {
-                    StudioBadge(text: "Album-synced colors", tint: StudioPalette.indigo.opacity(0.2),
-                                foreground: .white.opacity(0.85), border: StudioPalette.indigo.opacity(0.4))
-                }
-                Spacer()
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Who taught")
-                    .foregroundStyle(Color(nsColor: settings.color(.secondary)))
-                Text("the rain")
-                    .foregroundStyle(Color(nsColor: settings.color(.highlight)))
-                Text("to keep time?")
-                    .foregroundStyle(Color(nsColor: settings.color(.text)))
-            }
-            .font(Font(settings.font.font(size: min(40, max(20, 28 * settings.textScale))) as CTFont))
-            .lineLimit(1)
-            .minimumScaleFactor(0.55)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-        }
-        .padding(20)
-        .studioCard(cornerRadius: StudioLayout.largeCardCorner, stroke: StudioPalette.hairlineStrong)
-    }
-
-    private var fontGridCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            StudioSectionHeader("Typeface", subtitle: "Applied to kinetic type & motion scene effects")
-            let cols = [GridItem(.adaptive(minimum: 122, maximum: 200), spacing: 10)]
-            LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
-                ForEach(LyricFont.allCases, id: \.self) { font in
-                    let selected = settings.font == font
-                    Button { settings.font = font } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Aa")
-                                    .font(Font(font.font(size: 22) as CTFont))
-                                    .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textPrimary)
-                                Text(font.rawValue)
-                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                                    .foregroundStyle(StudioPalette.textSecondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            if selected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(StudioPalette.amber)
-                            }
+    private var sectionPicker: some View {
+        StudioGlassContainer(spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(PlayersSection.allCases) { section in
+                    let selected = model.playersSection == section
+                    Button {
+                        withAnimation(settings.reduceMotion ? nil : StudioMotion.snappy) {
+                            model.playersSection = section
                         }
-                        .padding(12)
-                        .background(selected ? StudioPalette.elevated : Color.white.opacity(0.03),
-                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(selected ? StudioPalette.hairlineAccent : StudioPalette.hairline, lineWidth: selected ? 1.5 : 1)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: section == .connections ? "waveform" : "checkmark.shield")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textTertiary)
+                            Text(section.rawValue)
+                                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? StudioPalette.textPrimary : StudioPalette.textSecondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .modifier(
+                            StudioSelectableGlassModifier(
+                                selected: selected,
+                                shape: Capsule(),
+                                tint: StudioPalette.coral.opacity(0.28),
+                                fallbackFill: StudioPalette.elevated,
+                                fallbackTint: StudioPalette.subtleBrandTint,
+                                stroke: StudioPalette.hairlineAccent,
+                                glassID: "playersSection",
+                                namespace: playersNamespace
+                            )
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            if settings.style.isPhoneScreen {
-                PanelNote(text: "Phone-screen effects keep their native system typeface regardless of selection.")
-            }
-        }
-        .padding(18)
-        .studioCard()
-    }
-
-    private var scaleCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudioSectionHeader("Size & Scale", subtitle: "Uniformly scales every effect around its calibrated footprint")
-            HStack(spacing: 12) {
-                Image(systemName: "textformat")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(StudioPalette.textTertiary)
-                Slider(value: $settings.textScale, in: AppSettings.textScaleRange) { Text("Size of the style") }
-                    .adjustsWithScroll($settings.textScale, in: AppSettings.textScaleRange)
-                    .labelsHidden()
-                    .tint(StudioPalette.coral)
-                Image(systemName: "textformat")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(StudioPalette.textPrimary)
-            }
-            HStack {
-                Text("\(Int((settings.textScale * 100).rounded()))%")
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(StudioPalette.amber)
-                Spacer()
-                Button("Reset to 100%") { settings.textScale = 1.0 }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                    .disabled(settings.textScale == 1.0)
-            }
-        }
-        .padding(18)
-        .studioCard()
-    }
-
-    private var colorsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            StudioSectionHeader("Colour Palette", subtitle: "Sync automatically with album art or hand-pick each slot")
-            SettingSwitch(
-                title: "Colours from the album cover",
-                detail: "Updates automatically whenever a new track starts.",
-                isOn: $settings.autoSyncColors
+            .padding(4)
+            .studioGlassSurface(
+                in: Capsule(),
+                tone: .clear,
+                fallbackFill: StudioPalette.rail
             )
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
-
-            HStack(spacing: 12) {
-                ForEach(ColorSlot.allCases, id: \.self) { slot in
-                    Button { LyricColorPanel.shared.pick(slot) } label: {
-                        HStack(spacing: 10) {
-                            Circle()
-                                .fill(Color(nsColor: settings.color(slot)))
-                                .background(Circle().fill(.black))
-                                .frame(width: 26, height: 26)
-                                .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(slot.title)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(StudioPalette.textPrimary)
-                                Text("Click to pick")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(StudioPalette.textTertiary)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(11)
-                        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
-                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(settings.autoSyncColors ? 0.52 : 1.0)
-                }
-            }
-
-            HStack {
-                Button("Reset colors") { settings.resetColors() }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                Spacer()
-            }
-            if settings.style.isPhoneScreen {
-                PanelNote(text: "Phone-screen effects supply their own colours and ignore custom palettes.")
-            }
         }
-        .padding(18)
-        .studioCard()
     }
-}
 
-// MARK: - Connections Studio
-
-/// Full-page Connections route: side-by-side Spotify & Apple Music setup cards plus global lyric timing.
-struct ConnectionsStudioView: View {
-    @ObservedObject var model: GalleryModel
-    @ObservedObject var settings: AppSettings
-
-    var body: some View {
+    private var connectionsContent: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top, spacing: 16) {
-                ForEach(Player.allCases, id: \.self) { player in
-                    VStack(alignment: .leading, spacing: 0) {
+            StudioGlassContainer(spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Player.allCases, id: \.self) { player in
                         PlayerPanel(
                             player: player,
                             link: model.playerLink,
                             monitor: model.monitor,
                             engine: model.engine,
                             settings: settings,
-                            compact: true
+                            compact: false,
+                            showsTiming: false
                         )
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studioGlassCard()
                     }
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .studioCard()
                 }
             }
 
@@ -470,22 +703,22 @@ struct ConnectionsStudioView: View {
                     Text("YouTube & Chrome Setup Guide")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(StudioPalette.textPrimary)
-                    Text("Full no-extension walkthrough, troubleshooting rules, and a live 5-step verification check.")
+                    Text("Run the 5-step live verification check or follow the no-extension Chrome walkthrough.")
                         .font(.system(size: 12))
                         .foregroundStyle(StudioPalette.textSecondary)
                 }
                 Spacer(minLength: 8)
-                Button("Open Guide & Verify") { model.navigate(to: .youtubeGuide) }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                    .fixedSize()
+                Button("Open Guide & Verify") {
+                    withAnimation(settings.reduceMotion ? nil : StudioMotion.snappy) {
+                        model.playersSection = .youtube
+                    }
+                }
+                .buttonStyle(StudioGlassButtonStyle(compact: true))
+                .fixedSize()
             }
             .padding(16)
-            .studioCard()
+            .studioGlassCard()
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 32)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var timingCard: some View {
@@ -493,23 +726,22 @@ struct ConnectionsStudioView: View {
             StudioSectionHeader("Timing & Sync", subtitle: "Fine-tune lyric timing globally or for the current track")
             StandingTimingControl(settings: settings)
             if model.engine.lyrics != nil {
-                Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+                PanelRule()
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Current track nudge")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(StudioPalette.textPrimary)
-                    LyricTimingControl(engine: model.engine)
+                    LyricTimingControl(engine: model.engine, settings: settings)
                 }
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 }
 
 // MARK: - Settings Studio
 
-/// Full-page Settings route: General, Keyboard Shortcuts, Sparkle Updates, and About Sonic.
 struct SettingsStudioView: View {
     @ObservedObject var model: GalleryModel
     @ObservedObject var loginItem: LoginItem
@@ -545,7 +777,7 @@ struct SettingsStudioView: View {
                     PanelNote(text: "Move Sonic into your Applications folder and open it from there to use this.")
                     Spacer(minLength: 6)
                     Button("Move to Applications") { loginItem.installToApplicationsAndRelaunch() }
-                        .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                        .buttonStyle(StudioGlassButtonStyle(compact: true))
                         .fixedSize()
                 }
             }
@@ -556,7 +788,7 @@ struct SettingsStudioView: View {
                 PanelNote(text: problem)
             }
 
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+            PanelRule()
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -569,11 +801,11 @@ struct SettingsStudioView: View {
                 }
                 Spacer()
                 Button("What's New") { model.whatsNewOpen = true }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private var shortcutsCard: some View {
@@ -582,7 +814,7 @@ struct SettingsStudioView: View {
             ShortcutSettings(shortcuts: GlobalShortcuts.shared)
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private var updatesCard: some View {
@@ -597,7 +829,7 @@ struct SettingsStudioView: View {
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private var aboutCard: some View {
@@ -621,24 +853,26 @@ struct SettingsStudioView: View {
                 .lineSpacing(2.5)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 8) {
-                Button { SonicLinks.open(SonicLinks.portfolio) } label: {
-                    Label("github.com/rajadityaaa23", systemImage: "arrow.up.right")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+            StudioGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button { SonicLinks.open(SonicLinks.portfolio) } label: {
+                        Label("github.com/rajadityaaa23", systemImage: "arrow.up.right")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
 
-                Button { SonicLinks.open(SonicLinks.source) } label: {
-                    Label("Source Code", systemImage: "chevron.left.forwardslash.chevron.right")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                    Button { SonicLinks.open(SonicLinks.source) } label: {
+                        Label("Source Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
 
-                Button { SonicLinks.open(SonicLinks.changes) } label: {
-                    Label("Changelog", systemImage: "list.bullet.rectangle")
+                    Button { SonicLinks.open(SonicLinks.changes) } label: {
+                        Label("Changelog", systemImage: "list.bullet.rectangle")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
                 }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 }

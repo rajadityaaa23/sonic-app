@@ -350,44 +350,49 @@ struct YouTubeGuideView: View {
 
     private var statusBanner: some View {
         let overall = checker.report.overall
+        let statusTint = statusColor(overall)
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(statusColor(overall).opacity(0.16))
-                        .frame(width: 44, height: 44)
+                        .fill(statusTint.opacity(0.16))
+                        .frame(width: 46, height: 46)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(statusTint.opacity(0.35), lineWidth: 1)
+                        )
                     Image(systemName: statusSymbol(overall))
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(statusColor(overall))
+                        .foregroundStyle(statusTint)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text(overall.badge)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(statusColor(overall))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(statusColor(overall).opacity(0.14), in: Capsule())
+                        StudioBadge(
+                            text: overall.badge,
+                            tint: statusTint.opacity(0.16),
+                            foreground: statusTint,
+                            border: statusTint.opacity(0.35)
+                        )
 
                         if checker.report.snapshot != nil {
                             Text("\(checker.report.passedCount)/\(checker.report.totalCount) checks passed")
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(StudioPalette.textTertiary)
+                                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(StudioPalette.textSecondary)
                         }
                     }
 
                     Text(overall.headline)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(StudioPalette.textPrimary)
 
                     if let checkedAt = checker.report.snapshot?.checkedAt {
                         Text("Last checked at \(Self.timeFormatter.string(from: checkedAt)) · No browser extension required")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(StudioPalette.textTertiary)
                     } else {
                         Text("Works natively with Google Chrome via AppleScript — no extension to install.")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(StudioPalette.textTertiary)
                     }
                 }
@@ -409,40 +414,42 @@ struct YouTubeGuideView: View {
                 .disabled(checker.isChecking)
             }
 
-            HStack(spacing: 8) {
-                Button { model.playerLink.open(.youtube) } label: {
-                    Label("Chrome", systemImage: "globe")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                .fixedSize()
+            StudioGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button { model.playerLink.open(.youtube) } label: {
+                        Label("Chrome", systemImage: "globe")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    .fixedSize()
 
-                Button { NSWorkspace.shared.open(Self.youtubeMusicURL) } label: {
-                    Label("YouTube Music", systemImage: "play.rectangle")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                .fixedSize()
+                    Button { NSWorkspace.shared.open(Self.youtubeMusicURL) } label: {
+                        Label("YouTube Music", systemImage: "play.rectangle")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    .fixedSize()
 
-                Button { model.playerLink.openAutomationSettings() } label: {
-                    Label("Automation", systemImage: "lock.shield")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                .fixedSize()
+                    Button { model.playerLink.openAutomationSettings() } label: {
+                        Label("Automation", systemImage: "lock.shield")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    .fixedSize()
 
-                Button {
-                    model.playerLink.resetAndAsk(.youtube)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { checker.verifyNow() }
-                } label: {
-                    Label("Reset Permission", systemImage: "arrow.counterclockwise")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                .disabled(model.playerLink.asking != nil)
-                .fixedSize()
+                    Button {
+                        model.playerLink.resetAndAsk(.youtube)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { checker.verifyNow() }
+                    } label: {
+                        Label("Reset Permission", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    .disabled(model.playerLink.asking != nil)
+                    .fixedSize()
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard(cornerRadius: StudioLayout.largeCardCorner, tone: .elevated)
     }
 
     // MARK: Live Verification Checklist
@@ -451,30 +458,36 @@ struct YouTubeGuideView: View {
         VStack(alignment: .leading, spacing: 14) {
             StudioSectionHeader(
                 "Live Verification",
-                subtitle: "Tests Chrome, macOS Automation, JavaScript from Apple Events, and active playback"
+                subtitle: "Tests Chrome, macOS Automation, JavaScript from Apple Events, and active playback",
+                count: checker.report.totalCount
             )
 
-            VStack(spacing: 10) {
-                ForEach(checker.report.checks) { item in
-                    checkRow(item)
+            StudioGlassContainer(spacing: 10) {
+                VStack(spacing: 10) {
+                    ForEach(checker.report.checks) { item in
+                        checkRow(item)
+                    }
                 }
             }
 
             if let snapshot = checker.report.snapshot {
-                Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+                PanelRule()
                 diagnosticReadout(snapshot)
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private func checkRow(_ item: YouTubeCheckItem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let tint = checkColor(item.state)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return HStack(alignment: .top, spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(checkColor(item.state).opacity(0.16))
+                    .fill(tint.opacity(0.18))
                     .frame(width: 24, height: 24)
+                    .overlay(Circle().strokeBorder(tint.opacity(0.45), lineWidth: 1))
                 checkIcon(item)
             }
             .padding(.top, 1)
@@ -490,7 +503,7 @@ struct YouTubeGuideView: View {
                 if let hint = item.hint {
                     Text(hint)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(StudioPalette.amber.opacity(0.9))
+                        .foregroundStyle(StudioPalette.amber.opacity(0.95))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -499,20 +512,22 @@ struct YouTubeGuideView: View {
 
             if let action = item.action {
                 Button(actionLabel(action)) { run(action) }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                    .buttonStyle(StudioGlassButtonStyle(compact: true, tint: StudioPalette.amber.opacity(0.20)))
                     .fixedSize()
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(item.state == .fail ? Color.red.opacity(0.32) : StudioPalette.hairline, lineWidth: 1)
+        .studioGlassSurface(
+            in: shape,
+            tone: .tinted(item.state == .fail ? StudioPalette.coral.opacity(0.12) : StudioPalette.glassTintControl),
+            fallbackFill: Color(red: 0.095, green: 0.102, blue: 0.148),
+            stroke: item.state == .fail ? StudioPalette.coral.opacity(0.40) : StudioPalette.hairline
         )
     }
 
     private func diagnosticReadout(_ s: YouTubeProbeSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
             Text("DIAGNOSTIC DETAILS")
                 .font(.system(size: 10, weight: .semibold))
                 .tracking(1.0)
@@ -522,8 +537,9 @@ struct YouTubeGuideView: View {
                 .foregroundStyle(StudioPalette.textSecondary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(12)
+                .background(Color.black.opacity(0.32), in: shape)
+                .overlay(shape.strokeBorder(StudioPalette.hairline, lineWidth: 1))
         }
     }
 
@@ -579,7 +595,7 @@ struct YouTubeGuideView: View {
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private func guideStep(number: Int, title: String, body: String) -> some View {
@@ -588,7 +604,8 @@ struct YouTubeGuideView: View {
                 .font(.system(size: 11.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(StudioPalette.amber)
                 .frame(width: 24, height: 24)
-                .background(StudioPalette.amber.opacity(0.14), in: Circle())
+                .background(StudioPalette.amber.opacity(0.16), in: Circle())
+                .overlay(Circle().strokeBorder(StudioPalette.amber.opacity(0.38), lineWidth: 1))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 13.5, weight: .semibold))
@@ -622,7 +639,7 @@ struct YouTubeGuideView: View {
             }
         }
         .padding(18)
-        .studioCard()
+        .studioGlassCard()
     }
 
     private func ruleRow(_ label: String, _ detail: String) -> some View {
@@ -643,9 +660,9 @@ struct YouTubeGuideView: View {
 
     private func statusColor(_ overall: YouTubeSetupReport.Overall) -> Color {
         switch overall {
-        case .working, .ready: return Color(red: 0.2, green: 0.84, blue: 0.4)
+        case .working, .ready: return StudioPalette.liveGreen
         case .actionNeeded: return StudioPalette.amber
-        case .blocked: return Color(red: 1, green: 0.35, blue: 0.33)
+        case .blocked: return StudioPalette.coral
         case .idle: return StudioPalette.textTertiary
         }
     }
@@ -661,9 +678,9 @@ struct YouTubeGuideView: View {
 
     private func checkColor(_ state: YouTubeCheckItem.State) -> Color {
         switch state {
-        case .pass: return Color(red: 0.2, green: 0.84, blue: 0.4)
+        case .pass: return StudioPalette.liveGreen
         case .warn: return StudioPalette.amber
-        case .fail: return Color(red: 1, green: 0.35, blue: 0.33)
+        case .fail: return StudioPalette.coral
         case .pending: return StudioPalette.textTertiary
         }
     }

@@ -1,9 +1,13 @@
 use std::fs;
 use std::path::PathBuf;
 
+/// Schema version for `config.json`. Bumped to 2 when `ambient_mode_fullscreen` became default `true`.
+pub const CURRENT_CONFIG_VERSION: u32 = 2;
+
 /// Lightweight runtime settings for Sonic on Windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
+    pub config_version: u32,
     pub album_backdrop: bool,
     pub backdrop_opacity: f32,
     pub backdrop_blur_radius: usize,
@@ -17,10 +21,11 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            config_version: CURRENT_CONFIG_VERSION,
             album_backdrop: true,
             backdrop_opacity: 0.42,
             backdrop_blur_radius: 6,
-            ambient_mode_fullscreen: false,
+            ambient_mode_fullscreen: true,
             idle_fade_seconds: 5.0,
             reduce_motion: false,
             offset_x: 0,
@@ -61,7 +66,8 @@ impl AppConfig {
     /// Serializes settings to a compact, human-readable JSON document without extra crates.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"album_backdrop\": {},\n  \"backdrop_opacity\": {:.3},\n  \"backdrop_blur_radius\": {},\n  \"ambient_mode_fullscreen\": {},\n  \"idle_fade_seconds\": {:.2},\n  \"reduce_motion\": {},\n  \"offset_x\": {},\n  \"offset_y\": {}\n}}\n",
+            "{{\n  \"config_version\": {},\n  \"album_backdrop\": {},\n  \"backdrop_opacity\": {:.3},\n  \"backdrop_blur_radius\": {},\n  \"ambient_mode_fullscreen\": {},\n  \"idle_fade_seconds\": {:.2},\n  \"reduce_motion\": {},\n  \"offset_x\": {},\n  \"offset_y\": {}\n}}\n",
+            self.config_version,
             self.album_backdrop,
             self.backdrop_opacity.clamp(0.0, 1.0),
             self.backdrop_blur_radius.clamp(0, 24),
@@ -74,8 +80,14 @@ impl AppConfig {
     }
 
     /// Parses JSON settings conservatively; unknown or missing fields keep default values.
+    /// Legacy v1 configs (missing `config_version`) are migrated to `ambient_mode_fullscreen: true`
+    /// once so existing Windows installs upgrade out of the small rectangle default, while explicit
+    /// v2+ user toggles to `false` continue to persist across restarts.
     pub fn from_json(json: &str) -> Self {
         let mut cfg = Self::default();
+        let parsed_version = extract_number(json, "config_version")
+            .map(|v| (v.round() as i64).max(0) as u32)
+            .unwrap_or(1);
         if let Some(v) = extract_bool(json, "album_backdrop") {
             cfg.album_backdrop = v;
         }
@@ -99,6 +111,12 @@ impl AppConfig {
         }
         if let Some(v) = extract_number(json, "offset_y") {
             cfg.offset_y = (v.round() as i32).clamp(-8000, 8000);
+        }
+        if parsed_version < CURRENT_CONFIG_VERSION {
+            cfg.ambient_mode_fullscreen = true;
+            cfg.config_version = CURRENT_CONFIG_VERSION;
+        } else {
+            cfg.config_version = parsed_version;
         }
         cfg
     }
@@ -136,12 +154,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn defaults_to_fullscreen_mode() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.config_version, CURRENT_CONFIG_VERSION);
+        assert!(cfg.ambient_mode_fullscreen);
+        assert!(AppConfig::from_json("{}").ambient_mode_fullscreen);
+    }
+
+    #[test]
+    fn migrates_legacy_config_without_version_to_fullscreen() {
+        let legacy = r#"{"album_backdrop": false, "ambient_mode_fullscreen": false, "offset_x": 40}"#;
+        let migrated = AppConfig::from_json(legacy);
+        assert_eq!(migrated.config_version, CURRENT_CONFIG_VERSION);
+        assert!(migrated.ambient_mode_fullscreen);
+        assert!(!migrated.album_backdrop);
+        assert_eq!(migrated.offset_x, 40);
+
+        let v2_override = r#"{"config_version": 2, "ambient_mode_fullscreen": false}"#;
+        let parsed = AppConfig::from_json(v2_override);
+        assert_eq!(parsed.config_version, 2);
+        assert!(!parsed.ambient_mode_fullscreen);
+    }
+
+    #[test]
     fn roundtrips_config_json_and_clamps() {
         let cfg = AppConfig {
+            config_version: CURRENT_CONFIG_VERSION,
             album_backdrop: false,
             backdrop_opacity: 0.75,
             backdrop_blur_radius: 10,
-            ambient_mode_fullscreen: true,
+            ambient_mode_fullscreen: false,
             idle_fade_seconds: 8.5,
             reduce_motion: true,
             offset_x: 120,

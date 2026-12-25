@@ -2,6 +2,16 @@
 
 Each release's notes. `scripts/release.sh` copies the section for the version it builds into the GitHub release and into the update window.
 
+## 0.6.0
+
+- **Liquid Glass Studio UI rebuild (macOS 27+)**: rebuilt the entire macOS Studio shell around native Liquid Glass with a floating sidebar, unified toolbar, and 6 consolidated routes — **Effects**, **Appearance**, **Lock Screen**, **Players & Sync**, **Features**, and **Settings** — removing 4 legacy gallery views (`EffectsLibraryView`, `GalleryHero`, `GalleryPanels`, `GalleryShelf`).
+- **New minimal Menu Bar Popover (`280px`)**: replaced the legacy 35-item `NSMenu` with a compact Liquid Glass popover (`MenuBarPopoverView`) featuring an inline Show Lyrics switch, effect switcher dropdown, Drag/Reset placement, Copy/Export menu, Sleep Timer menu, **Backdrop / Ambient / Particles** quick-toggle pills, and inline **Size / Sync** steppers.
+- **Aeroplane clean exit fade (macOS & Windows)**: outgoing Aeroplane words now glide gently forward and fade out smoothly by `d = -0.36` with zero blur and zero radial streak ghosts across both macOS and Windows.
+- **Lock-screen-only overlay gating**: `OverlayRules.shouldShowWindow` now respects `showWhenUnlocked = false` strictly when unlocked, even if `ambientFullscreen` is enabled.
+- **Particle Amount control**: added a configurable `particleAmount` multiplier slider (`0.25x–2.5x`) while continuing to scale active particles dynamically with lyric speed.
+- **Windows defaults & lyric flow parity**: bumped Windows `config.json` schema to v2 (defaulting `ambient_mode_fullscreen` to `true` with one-time migration for legacy v1 configs while preserving explicit v2+ overrides), plus Aeroplane clean exit fade parity in `lyric_flow.rs`, `overlay.rs`, and `preview.rs`.
+- **Lyrics lookup resilience**: added concurrent NetEase + LRCLIB fetching with a short NetEase timeout and cooldown circuit breaker, wider duration tolerance (`6s`), and immediate caching on success.
+
 ## 0.5.1
 
 - **Universal macOS release builds & signing**: macOS releases now build as Universal binaries (`arm64` + `x86_64`), sign with a persistent `"Sonic Release Signing"` certificate in CI so macOS remembers Spotify and Music permissions across updates, and automatically generate a signed Sparkle `appcast.xml` with formatted HTML release notes.

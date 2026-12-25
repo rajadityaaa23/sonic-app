@@ -16,6 +16,7 @@ final class LyricPlacement {
     private var panel: NSPanel?
     /// Set while the card is held: where the drag began, and the position it has reached so far.
     private var drag: (screen: NSScreen, mouse: NSPoint, origin: NSPoint, offset: CGPoint, reached: CGPoint)?
+    var onActiveChange: ((Bool) -> Void)? = nil
     var isActive: Bool { panel != nil }
 
     init(settings: AppSettings, raiseAboveLyrics: @escaping (NSWindow) -> Void, slideLyrics: @escaping (CGPoint?) -> Void) {
@@ -47,6 +48,7 @@ final class LyricPlacement {
         place(panel, at: settings.lyricOffset, on: screen)
         panel.orderFrontRegardless()
         raiseAboveLyrics(panel)
+        onActiveChange?(true)
         log("drag position: on")
     }
 
@@ -56,6 +58,7 @@ final class LyricPlacement {
         if drag != nil { dragEnded() }
         panel.orderOut(nil)
         self.panel = nil
+        onActiveChange?(false)
         log("drag position: off at \(settings.lyricOffset)")
     }
 
@@ -147,11 +150,17 @@ private final class PlacementCard: NSView {
         showPercent(scale)
 
         let resetButton = Self.iconButton("arrow.counterclockwise", label: "Reset Position", target: self, action: #selector(resetClicked))
-        resetButton.contentTintColor = NSColor(white: 1, alpha: 0.85)
+        resetButton.contentTintColor = NSColor(white: 1, alpha: 0.88)
+        resetButton.wantsLayer = true
+        resetButton.layer?.backgroundColor = NSColor(white: 1, alpha: 0.10).cgColor
+        resetButton.layer?.cornerRadius = Metrics.doneSize / 2
+        NSLayoutConstraint.activate([resetButton.widthAnchor.constraint(equalToConstant: Metrics.doneSize),
+                                     resetButton.heightAnchor.constraint(equalToConstant: Metrics.doneSize)])
+
         let doneButton = Self.iconButton("checkmark", label: "Done", target: self, action: #selector(doneClicked))
-        doneButton.contentTintColor = .white
+        doneButton.contentTintColor = NSColor(srgbRed: 0.07, green: 0.04, blue: 0.03, alpha: 1.0)
         doneButton.wantsLayer = true
-        doneButton.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        doneButton.layer?.backgroundColor = NSColor(srgbRed: 1.0, green: 0.373, blue: 0.369, alpha: 1.0).cgColor
         doneButton.layer?.cornerRadius = Metrics.doneSize / 2
         NSLayoutConstraint.activate([doneButton.widthAnchor.constraint(equalToConstant: Metrics.doneSize),
                                      doneButton.heightAnchor.constraint(equalToConstant: Metrics.doneSize)])
@@ -194,28 +203,19 @@ private final class PlacementCard: NSView {
         return line
     }
 
-    /// Liquid Glass where the system has it (macOS 26), a dark frosted pill before that.
+    /// Native macOS 27 interactive Liquid Glass pill.
     private static func glass(_ content: NSView, cornerRadius: CGFloat) -> NSView {
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = cornerRadius
-            glass.tintColor = NSColor(white: 0, alpha: 0.3)
-            glass.contentView = content
-            return glass
-        }
-        let frosted = NSVisualEffectView()
-        frosted.material = .hudWindow
-        frosted.blendingMode = .behindWindow
-        frosted.state = .active
-        frosted.wantsLayer = true
-        frosted.layer?.cornerRadius = cornerRadius
-        frosted.layer?.masksToBounds = true
-        content.translatesAutoresizingMaskIntoConstraints = false
-        frosted.addSubview(content)
-        NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: frosted.leadingAnchor),
-                                     content.trailingAnchor.constraint(equalTo: frosted.trailingAnchor),
-                                     content.centerYAnchor.constraint(equalTo: frosted.centerYAnchor)])
-        return frosted
+        let glass = NSGlassEffectView()
+        glass.style = .regular
+        glass.cornerRadius = cornerRadius
+        glass.tintColor = NSColor(srgbRed: 0.06, green: 0.07, blue: 0.11, alpha: 0.36)
+        glass.effectIsInteractive = true
+        glass.contentView = content
+
+        let container = NSGlassEffectContainerView()
+        container.spacing = 0
+        container.contentView = glass
+        return container
     }
 
     /// Everything but the buttons and the slider drags the card.

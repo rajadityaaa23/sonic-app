@@ -1,6 +1,6 @@
 [package]
 name = "sonic-windows"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 description = "Ultra-low-RAM Windows companion for Sonic synced lyrics and blurred album-cover ambience"
 license = "MIT"

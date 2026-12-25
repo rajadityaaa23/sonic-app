@@ -16,7 +16,7 @@ final class ExtraFeaturesViewModel: ObservableObject {
     }
 }
 
-/// Dedicated "Extra Features" route inside Sonic Studio's left navigation rail.
+/// Dedicated "Features" route inside Sonic Studio's left navigation rail.
 struct ExtraFeaturesView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var engine: LyricEngine
@@ -40,7 +40,9 @@ struct ExtraFeaturesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             summaryBanner
-            quickActionsRow
+            if settings.extraSleepTimer || settings.extraQuickCopyExport {
+                quickActionsRow
+            }
 
             ForEach(ExtraFeatureGroup.allCases) { group in
                 let items = filteredDescriptors.filter { $0.group == group }
@@ -50,91 +52,112 @@ struct ExtraFeaturesView: View {
             }
 
             if filteredDescriptors.isEmpty {
-                Text("No extra features match “\(viewModel.searchQuery)”.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(StudioPalette.textSecondary)
-                    .padding(.vertical, 28)
-                    .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(StudioPalette.textTertiary)
+                    Text("No features match “\(viewModel.searchQuery)”.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(StudioPalette.textSecondary)
+                }
+                .padding(.vertical, 32)
+                .frame(maxWidth: .infinity)
+                .studioGlassCard()
             }
         }
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 32)
     }
 
     private var summaryBanner: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
+        let searchShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text("\(enabledCount) of \(ExtraFeatureDescriptor.all.count) enabled")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(StudioPalette.textPrimary)
                     if powerMonitor.shouldSaveBattery && settings.extraBatterySaver {
-                        Text("Battery Saver Active")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(StudioPalette.amber)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(StudioPalette.amber.opacity(0.14), in: Capsule())
+                        StudioBadge(
+                            text: "Battery Saver Active",
+                            tint: StudioPalette.amber.opacity(0.16),
+                            foreground: StudioPalette.amber,
+                            border: StudioPalette.amber.opacity(0.35)
+                        )
                     }
                     if let remaining = sleepTimer.remainingText {
-                        Text("Sleep: \(remaining)")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(StudioPalette.coral)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(StudioPalette.coral.opacity(0.14), in: Capsule())
+                        StudioBadge(
+                            text: "Sleep: \(remaining)",
+                            tint: StudioPalette.coral.opacity(0.16),
+                            foreground: StudioPalette.coral,
+                            border: StudioPalette.hairlineAccent
+                        )
                     }
                 }
-                Text("Every feature below has an instant ON/OFF toggle here and in the menu bar.")
+                Text("Customize overlays, lyric helpers, and power-smart playback behavior.")
                     .font(.system(size: 12))
                     .foregroundStyle(StudioPalette.textSecondary)
             }
 
             Spacer(minLength: 12)
 
-            HStack(spacing: 8) {
-                TextField("Filter features…", text: $viewModel.searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(StudioPalette.textPrimary)
+            StudioGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(StudioPalette.textTertiary)
+                        TextField("Filter features…", text: $viewModel.searchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(StudioPalette.textPrimary)
+                        if !viewModel.searchQuery.isEmpty {
+                            Button { viewModel.searchQuery = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(StudioPalette.textTertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Clear filter")
+                        }
+                    }
                     .padding(.horizontal, 10)
-                    .frame(width: 170, height: 30)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
+                    .frame(width: 180, height: 30)
+                    .studioGlassSurface(
+                        in: searchShape,
+                        tone: .tinted(StudioPalette.glassTintControl),
+                        interactive: true,
+                        fallbackFill: Color(red: 0.08, green: 0.09, blue: 0.13)
+                    )
 
-                Button("Defaults") {
-                    settings.resetExtraFeatures()
-                    viewModel.flash("Reset extra features to defaults")
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(StudioPalette.textPrimary)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Button("Defaults") {
+                        settings.resetExtraFeatures()
+                        viewModel.flash("Reset extra features to defaults")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
 
-                Button("All Off") {
-                    settings.setAllExtraFeatures(false)
-                    viewModel.flash("Turned off all extra features")
+                    Button("All Off") {
+                        settings.setAllExtraFeatures(false)
+                        viewModel.flash("Turned off all extra features")
+                    }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(StudioPalette.textSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
-        .padding(16)
-        .modifier(StudioCardModifier(shape: RoundedRectangle(cornerRadius: StudioLayout.cardCorner, style: .continuous)))
+        .padding(18)
+        .studioGlassCard(cornerRadius: StudioLayout.largeCardCorner, tone: .elevated)
     }
 
     private var quickActionsRow: some View {
-        HStack(spacing: 12) {
-            if settings.extraSleepTimer {
-                sleepTimerCard
-            }
-            if settings.extraQuickCopyExport {
-                exportCard
+        StudioGlassContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                if settings.extraSleepTimer {
+                    sleepTimerCard
+                }
+                if settings.extraQuickCopyExport {
+                    exportCard
+                }
             }
         }
     }
@@ -143,7 +166,7 @@ struct ExtraFeaturesView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Sleep Timer", systemImage: "moon.zzz.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(StudioPalette.textPrimary)
                 Spacer()
                 if sleepTimer.isActive {
@@ -151,83 +174,78 @@ struct ExtraFeaturesView: View {
                         sleepTimer.cancel()
                         viewModel.flash("Sleep timer cancelled")
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(StudioPalette.coral)
+                    .buttonStyle(StudioGlassButtonStyle(compact: true, tint: StudioPalette.coral.opacity(0.24)))
                 }
             }
-            HStack(spacing: 6) {
-                ForEach([15, 30, 45, 60], id: \.self) { mins in
-                    chipButton("\(mins)m") {
-                        sleepTimer.start(.minutes(mins), currentTrack: monitor.track)
-                        viewModel.flash("Pausing in \(mins) min")
+            StudioGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach([15, 30, 45, 60], id: \.self) { mins in
+                        chipButton("\(mins)m") {
+                            sleepTimer.start(.minutes(mins), currentTrack: monitor.track)
+                            viewModel.flash("Pausing in \(mins) min")
+                        }
                     }
-                }
-                chipButton("End of Track") {
-                    sleepTimer.start(.endOfTrack, currentTrack: monitor.track)
-                    viewModel.flash("Pausing at end of track")
+                    chipButton("End of Track") {
+                        sleepTimer.start(.endOfTrack, currentTrack: monitor.track)
+                        viewModel.flash("Pausing at end of track")
+                    }
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(StudioCardModifier(shape: RoundedRectangle(cornerRadius: StudioLayout.cardCorner, style: .continuous)))
+        .studioGlassCard()
     }
 
     private var exportCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Quick Copy & Export", systemImage: "doc.on.doc.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(StudioPalette.textPrimary)
                 Spacer()
                 if let status = viewModel.statusMessage {
                     Text(status)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(StudioPalette.liveGreen)
+                        .transition(.opacity)
                 }
             }
-            HStack(spacing: 6) {
-                chipButton("Copy Line") {
-                    let pos = engine.position(at: Date())
-                    guard let lyrics = engine.lyrics, let line = lyrics.activeLine(at: pos) else {
-                        return viewModel.flash("No active lyric line")
+            StudioGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    chipButton("Copy Line") {
+                        let pos = engine.position(at: Date())
+                        guard let lyrics = engine.lyrics, let line = lyrics.activeLine(at: pos) else {
+                            return viewModel.flash("No active lyric line")
+                        }
+                        let text = line.words.map(\.text).joined(separator: " ")
+                        if LyricExporter.copyToClipboard(text) { viewModel.flash("Copied current line") }
                     }
-                    let text = line.words.map(\.text).joined(separator: " ")
-                    if LyricExporter.copyToClipboard(text) { viewModel.flash("Copied current line") }
-                }
-                chipButton("Copy All") {
-                    guard let lyrics = engine.lyrics else { return viewModel.flash("No lyrics loaded") }
-                    if LyricExporter.copyToClipboard(LyricExporter.plainText(lyrics: lyrics)) {
-                        viewModel.flash("Copied full lyrics")
+                    chipButton("Copy All") {
+                        guard let lyrics = engine.lyrics else { return viewModel.flash("No lyrics loaded") }
+                        if LyricExporter.copyToClipboard(LyricExporter.plainText(lyrics: lyrics)) {
+                            viewModel.flash("Copied full lyrics")
+                        }
                     }
-                }
-                chipButton("Export .lrc") {
-                    guard let lyrics = engine.lyrics else { return viewModel.flash("No lyrics loaded") }
-                    LyricExporter.exportLRCWithPanel(lyrics: lyrics, track: monitor.track)
+                    chipButton("Export .lrc") {
+                        guard let lyrics = engine.lyrics else { return viewModel.flash("No lyrics loaded") }
+                        LyricExporter.exportLRCWithPanel(lyrics: lyrics, track: monitor.track)
+                    }
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(StudioCardModifier(shape: RoundedRectangle(cornerRadius: StudioLayout.cardCorner, style: .continuous)))
+        .studioGlassCard()
     }
 
     private func chipButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(StudioPalette.textPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: Capsule())
-                .overlay(Capsule().strokeBorder(StudioPalette.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
+        Button(title, action: action)
+            .buttonStyle(StudioGlassButtonStyle(compact: true, cornerRadius: 14))
     }
 
     private func groupCard(group: ExtraFeatureGroup, items: [ExtraFeatureDescriptor]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(group.rawValue.uppercased())
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(1.0)
@@ -236,19 +254,29 @@ struct ExtraFeaturesView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, descriptor in
+                    let enabled = settings.isExtraEnabled(descriptor.id)
                     HStack(spacing: 12) {
-                        Image(systemName: descriptor.symbol)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(settings.isExtraEnabled(descriptor.id) ? StudioPalette.amber : StudioPalette.textTertiary)
-                            .frame(width: 24)
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(enabled ? StudioPalette.amber.opacity(0.14) : Color.white.opacity(0.05))
+                                .frame(width: 30, height: 30)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(enabled ? StudioPalette.amber.opacity(0.32) : StudioPalette.hairline, lineWidth: 1)
+                                )
+                            Image(systemName: descriptor.symbol)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(enabled ? StudioPalette.amber : StudioPalette.textTertiary)
+                        }
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(descriptor.title)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(StudioPalette.textPrimary)
                             Text(descriptor.detail)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12))
                                 .foregroundStyle(StudioPalette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Spacer(minLength: 12)
@@ -259,20 +287,19 @@ struct ExtraFeaturesView: View {
                         ))
                         .toggleStyle(.switch)
                         .labelsHidden()
+                        .controlSize(.small)
                         .tint(StudioPalette.coral)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
 
                     if index < items.count - 1 {
-                        Rectangle()
-                            .fill(StudioPalette.hairline)
-                            .frame(height: 1)
-                            .padding(.leading, 50)
+                        PanelRule()
+                            .padding(.leading, 58)
                     }
                 }
             }
-            .modifier(StudioCardModifier(shape: RoundedRectangle(cornerRadius: StudioLayout.cardCorner, style: .continuous)))
+            .studioGlassCard()
         }
     }
 }

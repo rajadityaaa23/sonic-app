@@ -173,19 +173,30 @@ enum SupersonicSpeed {
 /// Cinematic star-dust / warp particles streaming outward from behind the lyrics
 /// in sync with singing cadence.
 struct SupersonicLinesView: View {
+    /// Base maximum particle count at `amountScale == 1.0` and full singing cadence (`densityRatio == 1.0`).
+    static let baseMaxCount = 48
+
     let cadence: SupersonicSpeed.CadenceProfile
     let phaseTime: Double
     var isPlaying: Bool = true
     var originYRatio: Double = 0.38
+    var amountScale: Double = 1.0
 
-    init(cadence: SupersonicSpeed.CadenceProfile, phaseTime: Double, isPlaying: Bool = true, originYRatio: Double = 0.38) {
+    init(
+        cadence: SupersonicSpeed.CadenceProfile,
+        phaseTime: Double,
+        isPlaying: Bool = true,
+        originYRatio: Double = 0.38,
+        amountScale: Double = 1.0
+    ) {
         self.cadence = cadence
         self.phaseTime = phaseTime
         self.isPlaying = isPlaying
         self.originYRatio = originYRatio
+        self.amountScale = amountScale
     }
 
-    init(intensity: Double, clock: Double) {
+    init(intensity: Double, clock: Double, amountScale: Double = 1.0) {
         let clamped = min(max(intensity, 0), 1)
         self.cadence = SupersonicSpeed.CadenceProfile(
             wps: clamped * SupersonicSpeed.fullWPS,
@@ -197,20 +208,35 @@ struct SupersonicLinesView: View {
         self.phaseTime = clock * 0.6
         self.isPlaying = true
         self.originYRatio = 0.38
+        self.amountScale = amountScale
+    }
+
+    static func maxParticleCount(amountScale: Double) -> Int {
+        guard amountScale.isFinite else { return baseMaxCount }
+        let clamped = min(max(amountScale, 0), 2.5)
+        return max(0, Int((Double(baseMaxCount) * clamped).rounded()))
+    }
+
+    static func effectiveParticleCount(densityRatio: Double, amountScale: Double) -> Double {
+        guard densityRatio.isFinite else { return 0 }
+        let density = min(max(densityRatio, 0), 1)
+        return density * Double(maxParticleCount(amountScale: amountScale))
     }
 
     var body: some View {
-        let density = min(max(cadence.densityRatio, 0), 1)
-        if density > 0.01 {
+        let density = cadence.densityRatio.isFinite ? min(max(cadence.densityRatio, 0), 1) : 0
+        let totalCount = Self.maxParticleCount(amountScale: amountScale)
+        if density > 0.01 && totalCount > 0 {
             Canvas { graphics, size in
                 let center = CGPoint(x: size.width * 0.50, y: size.height * originYRatio)
                 let maxR = hypot(size.width, size.height) * 0.60
-                let totalCount = 48
-                let streakFactor = min(max(cadence.streakFactor, 0), 1)
+                let streakFactor = cadence.streakFactor.isFinite ? min(max(cadence.streakFactor, 0), 1) : 0
+                let targetActive = Self.effectiveParticleCount(densityRatio: density, amountScale: amountScale)
 
                 for i in 0..<totalCount {
-                    // Smooth per-particle fade-in as density ramps from ambient (~12 particles) to burst (48).
-                    let presence = min(1, max(0, (density * Double(totalCount) - Double(i)) / 4.0))
+                    // Smooth per-particle fade-in as density ramps automatically with lyric speed,
+                    // scaled by the user's particle amount setting.
+                    let presence = min(1, max(0, (targetActive - Double(i)) / 4.0))
                     guard presence > 0.01 else { continue }
 
                     let seed = Double(i) * 2.3999632 // golden-angle spread around the whole frame

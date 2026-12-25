@@ -464,8 +464,86 @@ final class PlayerProbe {
         }
     }
 
+    func seek(player: String, to seconds: Double) {
+        let target = max(0, seconds)
+        switch player {
+        case "Spotify":
+            _ = runDynamic("seek-Spotify", """
+                if application "Spotify" is not running then return
+                with timeout of 2 seconds
+                    tell application "Spotify" to set player position to \(String(format: "%.3f", target))
+                end timeout
+                """)
+        case "Music":
+            _ = runDynamic("seek-Music", """
+                if application "Music" is not running then return
+                with timeout of 2 seconds
+                    tell application "Music" to set player position to \(String(format: "%.3f", target))
+                end timeout
+                """)
+        default:
+            break
+        }
+    }
+
+    /// Best-effort lookahead for the next track in Apple Music's current playlist.
+    /// Spotify's AppleScript dictionary does not expose the upcoming queue.
+    func peekNextTrack(player: String) -> (track: Track, artwork: Artwork?)? {
+        guard player == "Music" else { return nil }
+        let sep = Self.fieldSeparator
+        let reply = run("next-Music", """
+            if application "Music" is not running then return ""
+            set sep to (ASCII character 31)
+            with timeout of 2 seconds
+                tell application "Music"
+                    if player state is stopped then return ""
+                    set curPlaylist to current playlist
+                    set nextIdx to (index of current track) + 1
+                    if nextIdx > (count of tracks of curPlaylist) then return ""
+                    set nt to track nextIdx of curPlaylist
+                    return (name of nt) & sep & (artist of nt) & sep & (((duration of nt) * 1000) as integer)
+                end tell
+            end timeout
+            """)?.stringValue ?? ""
+        let fields = reply.components(separatedBy: sep)
+        guard fields.count == 3, let durationMS = Double(fields[2]), durationMS > 0, !fields[0].isEmpty else {
+            return nil
+        }
+        let nextTrack = Track(title: fields[0], artist: fields[1], duration: durationMS / 1000)
+        let artReply = run("next-art-Music", """
+            if application "Music" is not running then return ""
+            with timeout of 3 seconds
+                tell application "Music"
+                    set curPlaylist to current playlist
+                    set nextIdx to (index of current track) + 1
+                    if nextIdx > (count of tracks of curPlaylist) then return ""
+                    set nt to track nextIdx of curPlaylist
+                    if (count of artworks of nt) is 0 then return ""
+                    return raw data of artwork 1 of nt
+                end tell
+            end timeout
+            """)
+        let art = artReply.flatMap { $0.data.isEmpty ? nil : Artwork.data($0.data) }
+        return (nextTrack, art)
+    }
+
     private func isRunning(_ bundleID: String) -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    /// Scripts with dynamic parameters (like seek position) must not be cached by key,
+    /// otherwise subsequent calls would re-execute the first compiled value.
+    private func runDynamic(_ key: String, _ source: String) -> NSAppleEventDescriptor? {
+        let script = NSAppleScript(source: source)
+        var error: NSDictionary?
+        let reply = script?.executeAndReturnError(&error)
+        let message = error.map { "\($0[NSAppleScript.errorNumber] ?? "?"): \($0[NSAppleScript.errorMessage] ?? "unknown error")" }
+        if let message, message != lastErrors[key] {
+            let hint = message.hasPrefix("-1743") ? " Allow Sonic under System Settings > Privacy & Security > Automation." : ""
+            log("player query failed (\(message)).\(hint)")
+        }
+        lastErrors[key] = message
+        return reply
     }
 
     /// Scripts are compiled lazily and only for a running player: one naming an app that is not installed fails to compile.
@@ -489,11 +567,27 @@ final class PlayerProbe {
 final class NowPlayingMonitor: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var isPlaying = false
+    /// Best-effort lookahead of the upcoming track (populated when the player exposes its queue, e.g. Apple Music).
+    @Published private(set) var nextTrack: (track: Track, artwork: Artwork?)?
     private(set) var anchor = Anchor.idle
     private(set) var player: String?
     let probe = PlayerProbe()
     private var timer: Timer?
     private var pollInFlight = false
+    private var lastPeekedForTrack: Track?
+    private var peekInFlight = false
+    private var lastSeekAt: Date = .distantPast
+
+    func seek(to seconds: Double) {
+        guard let currentTrack = track, let player else { return }
+        let clamped = min(max(0, seconds), max(0, currentTrack.duration))
+        let now = Date()
+        lastSeekAt = now
+        anchor = Anchor(position: clamped, date: now, rate: isPlaying ? 1 : 0)
+        probe.queue.async { [probe] in
+            probe.seek(player: player, to: clamped)
+        }
+    }
 
     func start() {
         let timer = Timer(timeInterval: Timing.pollInterval, repeats: true) { [weak self] _ in self?.poll() }
@@ -531,12 +625,44 @@ final class NowPlayingMonitor: ObservableObject {
             log("now playing (\(sample.player)): \(sample.track.artist) — \(sample.track.title) (\(Int(sample.track.duration))s)")
             player = sample.player
             track = sample.track
+            nextTrack = nil
+            lastPeekedForTrack = nil
         }
         if isPlaying != sample.isPlaying { isPlaying = sample.isPlaying }
+        // Ignore stale in-flight poll samples taken before the user's most recent seek so the slider doesn't snap back.
+        if sameTrack && sample.sampledAt < lastSeekAt {
+            return
+        }
         let fresh = Anchor(position: sample.position, date: sample.sampledAt, rate: sample.isPlaying ? 1 : 0)
         let now = Date()
-        let drift = abs(fresh.position(at: now) - anchor.position(at: now))
-        // Keeping the old anchor while it still agrees avoids visible jitter; a seek or pause replaces it at once.
-        if !sameTrack || fresh.rate != anchor.rate || drift > Timing.resyncThreshold { anchor = fresh }
+        let predicted = anchor.position(at: now)
+        let measured = fresh.position(at: now)
+        let drift = measured - predicted
+        if !sameTrack || fresh.rate != anchor.rate || abs(drift) > Timing.resyncThreshold {
+            // Track change, pause/play toggle, or real seek: snap immediately.
+            anchor = fresh
+        } else if abs(drift) > Timing.softResyncThreshold {
+            // Gentle phase-locked correction (35% blend per poll) eliminates steady drift with zero visible jump.
+            anchor = Anchor(position: predicted + drift * 0.35, date: now, rate: fresh.rate)
+        }
+
+        // Pre-peek the upcoming song once playback has settled past 3s (or within 25s of the end).
+        if sample.isPlaying, lastPeekedForTrack != sample.track, !peekInFlight,
+           sample.position >= 3.0 || (sample.track.duration > 0 && sample.track.duration - sample.position <= 25.0) {
+            lastPeekedForTrack = sample.track
+            peekInFlight = true
+            let activePlayer = sample.player
+            let activeTrack = sample.track
+            probe.queue.async { [weak self, probe] in
+                let upcoming = probe.peekNextTrack(player: activePlayer)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.peekInFlight = false
+                    if self.track == activeTrack {
+                        self.nextTrack = upcoming
+                    }
+                }
+            }
+        }
     }
 }

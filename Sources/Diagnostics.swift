@@ -191,7 +191,8 @@ enum Diagnostics {
                 cadence: cadence,
                 phaseTime: phaseTime,
                 isPlaying: true,
-                originYRatio: mode == .ambient ? 0.38 : 0.42
+                originYRatio: mode == .ambient ? 0.38 : 0.42,
+                amountScale: settings.particleAmount
             )
             .frame(width: size.width, height: size.height)
 
@@ -227,6 +228,7 @@ enum Diagnostics {
         }
         .frame(width: size.width, height: size.height)
         .clipped()
+        .environment(\.flatGlass, true)
 
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1.0

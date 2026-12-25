@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The Discover Effects Store: filter chips, editorial spotlight, curated collections, and full Grid/List catalog.
+/// Consolidated Effects Store: Liquid Glass All Effects (24) / Favourites (N) switcher,
+/// category & capability chips, spotlight card, curated collections, and Grid/List catalog.
 struct EffectsStoreView: View {
     private struct CuratedCollection: Identifiable {
         let id: String
@@ -34,22 +35,33 @@ struct EffectsStoreView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var stills: StyleStills
     var compact = false
+    @Environment(\.flatGlass) private var flat
+    @Namespace private var scopeNamespace
 
     var body: some View {
         let filtered = model.filteredStyles
-        let showEditorial = !model.hasActiveStoreFilters
+        let isFavourites = model.storeScope == .favourites
+        let showEditorial = !isFavourites && !model.hasActiveStoreFilters
 
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
+            scopeHeader
             filterStrip
 
-            if showEditorial {
-                spotlightCard(for: model.inspectedStyle)
-                ForEach(Self.collections) { collection in
-                    collectionSection(collection)
+            if isFavourites && settings.favouriteStyles.isEmpty {
+                emptyFavouritesCard
+            } else {
+                if showEditorial {
+                    spotlightCard(for: model.inspectedStyle)
+                    ForEach(Self.collections) { collection in
+                        collectionSection(collection)
+                    }
                 }
+                catalogSection(
+                    styles: filtered,
+                    isFavourites: isFavourites,
+                    isFiltered: model.hasActiveStoreFilters
+                )
             }
-
-            catalogSection(styles: filtered, isFiltered: !showEditorial)
         }
         .padding(.horizontal, 24)
         .padding(.top, 18)
@@ -57,31 +69,93 @@ struct EffectsStoreView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // MARK: Liquid Glass Segmented Scope
+
+    private var scopeHeader: some View {
+        HStack(spacing: 12) {
+            StudioGlassContainer(spacing: 4) {
+                HStack(spacing: 4) {
+                    scopePill(.all, label: "All Effects (\(LyricStyle.allCases.count))", symbol: "sparkles")
+                    scopePill(.favourites, label: "Favourites (\(settings.favouriteStyles.count))", symbol: "star.fill")
+                }
+                .padding(4)
+                .studioGlassSurface(
+                    in: Capsule(),
+                    tone: .clear,
+                    fallbackFill: StudioPalette.rail
+                )
+            }
+
+            Spacer(minLength: 8)
+
+            if model.hasActiveStoreFilters {
+                Button("Clear filters") { model.resetStoreFilters() }
+                    .buttonStyle(StudioGlassButtonStyle(compact: true, tint: StudioPalette.amber.opacity(0.22)))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scopePill(_ scope: StoreScope, label: String, symbol: String) -> some View {
+        let selected = model.storeScope == scope
+        Button {
+            withAnimation(settings.reduceMotion ? nil : StudioMotion.snappy) {
+                model.storeScope = scope
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textTertiary)
+                Text(label)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? StudioPalette.textPrimary : StudioPalette.textSecondary)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 30)
+            .modifier(
+                StudioSelectableGlassModifier(
+                    selected: selected,
+                    shape: Capsule(),
+                    tint: StudioPalette.coral.opacity(0.28),
+                    fallbackFill: StudioPalette.elevated,
+                    fallbackTint: StudioPalette.subtleBrandTint,
+                    stroke: StudioPalette.hairlineAccent,
+                    glassID: "storeScope",
+                    namespace: scopeNamespace
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    // MARK: Filter Strip
+
     private var filterStrip: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                ForEach(StoreCategory.allCases) { category in
-                    StudioChip(
-                        title: category.rawValue,
-                        selected: model.categoryFilter == category,
-                        accent: model.categoryFilter == category && category != .all
-                    ) {
-                        model.categoryFilter = category
+            StudioGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(StoreCategory.allCases) { category in
+                        StudioChip(
+                            title: category.rawValue,
+                            selected: model.categoryFilter == category,
+                            accent: model.categoryFilter == category && category != .all
+                        ) {
+                            model.categoryFilter = category
+                        }
                     }
-                }
-                Spacer(minLength: 8)
-                if model.hasActiveStoreFilters {
-                    Button("Clear filters") { model.resetStoreFilters() }
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(StudioPalette.amber)
-                        .buttonStyle(.plain)
+                    Spacer(minLength: 0)
                 }
             }
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    ForEach(CapabilityFilter.allCases) { cap in
-                        capabilityChip(cap)
+                StudioGlassContainer(spacing: 5) {
+                    HStack(spacing: 5) {
+                        ForEach(CapabilityFilter.allCases) { cap in
+                            capabilityChip(cap)
+                        }
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
@@ -109,6 +183,8 @@ struct EffectsStoreView: View {
             model.capabilityFilter = cap
         }
     }
+
+    // MARK: Spotlight
 
     private func spotlightCard(for style: LyricStyle) -> some View {
         let isActive = settings.style == style
@@ -140,18 +216,14 @@ struct EffectsStoreView: View {
                 .frame(height: 204)
             }
         }
-        .background(StudioPalette.card)
-        .overlay(
-            LinearGradient(
-                colors: [StudioPalette.indigo.opacity(0.14), .clear, StudioPalette.coral.opacity(0.08)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .allowsHitTesting(false)
+        .studioGlassSurface(
+            in: shape,
+            tone: .elevated,
+            fallbackFill: StudioPalette.card,
+            stroke: StudioPalette.hairlineStrong
         )
         .clipShape(shape)
-        .overlay(shape.strokeBorder(StudioPalette.hairlineStrong, lineWidth: 1))
-        .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
     }
 
     private func spotlightCopy(for style: LyricStyle, isActive: Bool, isPinned: Bool) -> some View {
@@ -184,35 +256,45 @@ struct EffectsStoreView: View {
             if !style.capabilityBadges.isEmpty {
                 HStack(spacing: 5) {
                     ForEach(style.capabilityBadges.prefix(3), id: \.self) { badge in
-                        StudioBadge(text: badge, tint: Color.white.opacity(0.08),
-                                    foreground: StudioPalette.textSecondary, border: StudioPalette.hairlineStrong)
+                        StudioBadge(
+                            text: badge,
+                            tint: Color.white.opacity(0.08),
+                            foreground: StudioPalette.textSecondary,
+                            border: StudioPalette.hairlineStrong
+                        )
                     }
                 }
             }
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 8) {
-                if isActive {
-                    Label("Applied", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(StudioPalette.liveGreen)
-                        .lineLimit(1)
-                        .padding(.horizontal, 13)
-                        .frame(height: 32)
-                        .background(StudioPalette.liveGreen.opacity(0.14),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(StudioPalette.liveGreen.opacity(0.35), lineWidth: 1))
-                        .fixedSize(horizontal: true, vertical: false)
-                } else {
-                    Button("Apply Effect") { model.apply(style) }
-                        .buttonStyle(StudioPrimaryButtonStyle())
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+            StudioGlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    if isActive {
+                        Label("Applied", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(StudioPalette.liveGreen)
+                            .lineLimit(1)
+                            .padding(.horizontal, 13)
+                            .frame(height: 32)
+                            .background(
+                                StudioPalette.liveGreen.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(StudioPalette.liveGreen.opacity(0.35), lineWidth: 1)
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                    } else {
+                        Button("Apply Effect") { model.apply(style) }
+                            .buttonStyle(StudioPrimaryButtonStyle())
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
 
-                StudioStarButton(pinned: isPinned, size: 32) {
-                    settings.toggleFavourite(style)
+                    StudioStarButton(pinned: isPinned, size: 32) {
+                        settings.toggleFavourite(style)
+                    }
                 }
             }
         }
@@ -230,7 +312,7 @@ struct EffectsStoreView: View {
             }
             LinearGradient(
                 stops: [
-                    .init(color: StudioPalette.card.opacity(stacked ? 0.92 : 0.95), location: 0),
+                    .init(color: StudioPalette.card.opacity(stacked ? 0.90 : 0.92), location: 0),
                     .init(color: StudioPalette.card.opacity(0.15), location: 0.38),
                     .init(color: .clear, location: 1)
                 ],
@@ -239,6 +321,8 @@ struct EffectsStoreView: View {
             )
         }
     }
+
+    // MARK: Collections & Catalog
 
     private func collectionSection(_ collection: CuratedCollection) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -266,13 +350,19 @@ struct EffectsStoreView: View {
         }
     }
 
-    private func catalogSection(styles: [LyricStyle], isFiltered: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StudioSectionHeader(
-                isFiltered ? "Matching Effects" : "All Effects",
-                subtitle: isFiltered ? "Filtered results from the Sonic Effects Store" : "Every lyric effect installed in Sonic",
-                count: styles.count
-            )
+    private func catalogSection(styles: [LyricStyle], isFavourites: Bool, isFiltered: Bool) -> some View {
+        let title: String
+        let subtitle: String
+        if isFavourites {
+            title = isFiltered ? "Matching Favourites" : "Your Favourites"
+            subtitle = "Pinned effects appear first in your Sonic menu bar popover"
+        } else {
+            title = isFiltered ? "Matching Effects" : "All Effects"
+            subtitle = isFiltered ? "Filtered results from the Sonic Effects Store" : "Every lyric effect installed in Sonic"
+        }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            StudioSectionHeader(title, subtitle: subtitle, count: styles.count)
 
             if styles.isEmpty {
                 emptyFilterState
@@ -315,6 +405,31 @@ struct EffectsStoreView: View {
         }
     }
 
+    private var emptyFavouritesCard: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "star")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(StudioPalette.amber)
+                .frame(width: 42, height: 42)
+                .background(StudioPalette.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("No favourites pinned yet")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(StudioPalette.textPrimary)
+                Text("Star any effect to pin it here and keep it one click away in your menu bar popover.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(StudioPalette.textSecondary)
+            }
+            Spacer(minLength: 8)
+            Button("Browse All Effects") { model.storeScope = .all }
+                .buttonStyle(StudioPrimaryButtonStyle(compact: true))
+                .fixedSize()
+        }
+        .padding(18)
+        .studioGlassCard()
+    }
+
     private var emptyFilterState: some View {
         VStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
@@ -327,16 +442,16 @@ struct EffectsStoreView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(StudioPalette.textSecondary)
             Button("Clear filters") { model.resetStoreFilters() }
-                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                .buttonStyle(StudioGlassButtonStyle(compact: true))
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 36)
-        .studioCard()
+        .studioGlassCard()
     }
 }
 
-/// Sleek store card with live hover preview, selection border, active indicator, and favourite star.
+/// Sleek store card with live hover preview, Liquid Glass surface, selection border, active indicator, and favourite star.
 struct StoreEffectCard: View {
     let style: LyricStyle
     let still: CGImage?
@@ -354,7 +469,7 @@ struct StoreEffectCard: View {
     var body: some View {
         let hovered = hover.tile == style
         let playing = hover.playingTile == style && !stillOnly
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
 
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -380,7 +495,6 @@ struct StoreEffectCard: View {
                     }
                     .clipped()
 
-                // Top-left star / active badges
                 HStack(spacing: 5) {
                     if hovered || pinned {
                         StudioStarButton(pinned: pinned, size: 24, action: onPin)
@@ -407,7 +521,7 @@ struct StoreEffectCard: View {
                     Spacer(minLength: 4)
                     if hovered && !active {
                         Button("Apply", action: onApply)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(StudioPalette.amber)
                             .buttonStyle(.plain)
                     }
@@ -421,14 +535,15 @@ struct StoreEffectCard: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
         }
-        .background(selected ? StudioPalette.elevated : (hovered ? StudioPalette.cardHover : StudioPalette.card))
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(
-                selected ? StudioPalette.hairlineAccent : (active ? StudioPalette.liveGreen.opacity(0.35) : StudioPalette.hairline),
-                lineWidth: selected ? 1.5 : 1
-            )
+        .studioGlassSurface(
+            in: shape,
+            tone: selected ? .elevated : .regular,
+            interactive: true,
+            fallbackFill: selected ? StudioPalette.elevated : (hovered ? StudioPalette.cardHover : StudioPalette.card),
+            stroke: selected ? StudioPalette.hairlineAccent : (active ? StudioPalette.liveGreen.opacity(0.40) : nil),
+            lineWidth: selected ? 1.5 : 1
         )
+        .clipShape(shape)
         .contentShape(shape)
         .onTapGesture(perform: onInspect)
         .onHover { hover.setTile(style, hovered: $0) }
@@ -449,7 +564,7 @@ struct StoreEffectRow: View {
     let onPin: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         HStack(spacing: 12) {
             ZStack {
                 if let still {
@@ -493,18 +608,22 @@ struct StoreEffectRow: View {
                 Text("Applied")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(StudioPalette.liveGreen)
-                    .frame(width: 62)
+                    .frame(width: 64)
             } else {
                 Button("Apply", action: onApply)
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                    .frame(width: 62)
+                    .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    .frame(width: 64)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(selected ? StudioPalette.elevated : StudioPalette.card, in: shape)
-        .overlay(
-            shape.strokeBorder(selected ? StudioPalette.hairlineAccent : StudioPalette.hairline, lineWidth: selected ? 1.5 : 1)
+        .studioGlassSurface(
+            in: shape,
+            tone: selected ? .elevated : .regular,
+            interactive: true,
+            fallbackFill: selected ? StudioPalette.elevated : StudioPalette.card,
+            stroke: selected ? StudioPalette.hairlineAccent : nil,
+            lineWidth: selected ? 1.5 : 1
         )
         .contentShape(shape)
         .onTapGesture(perform: onInspect)

@@ -156,7 +156,7 @@ $NOTES
 2. Drag **Sonic** into **Applications**, then open it from there.
 3. The first time, macOS says it cannot check Sonic for malicious software, because Sonic is not notarised by Apple. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Sonic.
 
-From then on Sonic updates itself. Needs a Mac running macOS 15 or later (Universal builds support Apple Silicon and Intel).
+From then on Sonic updates itself. Needs a Mac running macOS 27 or later (Universal builds support Apple Silicon and Intel).
 EOF
 gh release create "v$VERSION" "$DMG" "$OUT/appcast.xml" --repo "$REPO" --target main \
     --title "Sonic $VERSION" --notes-file "$OUT/notes.md"

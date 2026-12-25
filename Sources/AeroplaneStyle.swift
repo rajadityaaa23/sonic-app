@@ -5,6 +5,7 @@ import SwiftUI
 enum AeroplaneFlowModel {
     static let maxVisibleWords = 4
     static let minDepth = -1.28
+    static let exitFadeDepth = 0.36
     static let maxDepth = 3.05
 
     struct FlowWordState: Identifiable, Equatable {
@@ -144,9 +145,14 @@ enum AeroplaneFlowModel {
             }
         }
 
-        // Keep at most maxVisibleWords prioritized by proximity to focal plane (d = 0)
+        // Keep at most maxVisibleWords prioritized by visible words first, then proximity to focal plane (d = 0)
         if candidates.count > maxVisibleWords {
-            candidates.sort { abs($0.depth) < abs($1.depth) }
+            candidates.sort { a, b in
+                let aVisible = a.depth > -exitFadeDepth
+                let bVisible = b.depth > -exitFadeDepth
+                if aVisible != bVisible { return aVisible }
+                return abs(a.depth) < abs(b.depth)
+            }
             candidates = Array(candidates.prefix(maxVisibleWords))
         }
 
@@ -173,15 +179,15 @@ enum AeroplaneFlowModel {
                 blur = CGFloat(1.30 * nearFocus)
                 streak = 0.0
             } else {
-                // Outgoing words accelerate forward & downward cleanly inside safe band with radial zoom-motion blur
+                // Outgoing words glide gently forward and fade out cleanly with no heavy blur or ghost streaks.
                 let exitT = min(1.0, max(0.0, -d / abs(minDepth))) // 0 ... 1.0
-                depthScale = 1.0 + 0.78 * pow(exitT, 1.25)
-                y = activeY + band * CGFloat(0.28 * pow(exitT, 1.25))
-                let fade = max(0.0, 1.0 - exitT)
-                opacity = pow(fade, 0.90)
-                let exitBlurStart = max(0.0, exitT - 0.08)
-                blur = CGFloat(min(5.0, 5.6 * pow(exitBlurStart, 1.10)))
-                streak = min(1.0, max(0.0, (exitT - 0.04) * 1.65))
+                let fadeT = min(1.0, max(0.0, -d / exitFadeDepth))
+                let fade = 1.0 - fadeT
+                depthScale = 1.0 + 0.14 * pow(exitT, 1.1)
+                y = activeY + band * CGFloat(0.10 * pow(exitT, 1.05))
+                opacity = fade * fade * (3.0 - 2.0 * fade)
+                blur = 0.0
+                streak = 0.0
             }
 
             let wordDur = max(0.05, word.end - word.start)
@@ -225,7 +231,7 @@ enum AeroplaneFlowModel {
             let topMargin = max(4.0, band * 0.015)
 
             // If the frontmost d >= 0 word is still upcoming (d >= 0.45), ensure it clears the exiting foreground word.
-            if let nearestExit = states.filter({ $0.depthOffset < 0 }).max(by: { $0.depthOffset < $1.depthOffset }) {
+            if let nearestExit = states.filter({ $0.depthOffset < 0 && $0.opacity > 0.05 }).max(by: { $0.depthOffset < $1.depthOffset }) {
                 let anchorIdx = fgIndices[0]
                 if states[anchorIdx].depthOffset >= 0.45 {
                     let requiredY = nearestExit.y - (nearestExit.fontSize * 0.48 + states[anchorIdx].fontSize * 0.54 + minGap)
@@ -291,7 +297,7 @@ enum AeroplaneFlowModel {
 }
 
 /// Aeroplane: lyrics emerge smoothly from deep in the background and glide forward toward the
-/// viewer in continuous Z-depth, with radial zoom-motion blur on exit and compact matching badges.
+/// viewer in continuous Z-depth, fading out cleanly without lingering blurred trails, with compact matching badges.
 struct AeroplaneStyle: View {
     private enum Metrics {
         static let emojiScale = 0.50
@@ -361,11 +367,9 @@ struct AeroplaneStyle: View {
         let yaw = reduceMotion ? 0 : sin(songTime * Metrics.glideSpeed * 0.72) * Metrics.glideYawDegrees
         let pitch = reduceMotion ? 0 : cos(songTime * Metrics.glideSpeed * 0.64) * Metrics.glidePitchDegrees
 
-        let vanishingPoint = CGPoint(x: context.canvas.width * 0.50, y: context.band * 0.14)
-
         ZStack {
-            ForEach(states) { state in
-                wordLayer(state, vanishingPoint: vanishingPoint, reduceMotion: reduceMotion)
+            ForEach(states.filter { $0.opacity > 0.005 }) { state in
+                wordLayer(state, reduceMotion: reduceMotion)
             }
         }
         .frame(width: context.canvas.width, height: context.band)
@@ -377,7 +381,7 @@ struct AeroplaneStyle: View {
     }
 
     @ViewBuilder
-    private func wordLayer(_ state: AeroplaneFlowModel.FlowWordState, vanishingPoint: CGPoint, reduceMotion: Bool) -> some View {
+    private func wordLayer(_ state: AeroplaneFlowModel.FlowWordState, reduceMotion: Bool) -> some View {
         let isForeground = abs(state.depthOffset) <= 0.25
         let isExiting = state.depthOffset < 0
         let side = seededUnit(state.word.start, salt: Salt.side)
@@ -389,33 +393,6 @@ struct AeroplaneStyle: View {
             : (isExiting ? Color(red: 1.0, green: 0.992, blue: 0.949) : Color.white.opacity(0.95))
 
         ZStack {
-            // Radial zoom-motion blur ghost streaks radiating from the vanishing point for exiting words
-            if isExiting && state.radialStreakStrength > 0.03 && !reduceMotion {
-                let rayX = wordCenter.x - vanishingPoint.x
-                let rayY = wordCenter.y - vanishingPoint.y
-                let stepCount = 10
-                ForEach(0..<stepCount, id: \.self) { step in
-                    let frac = (Double(step) / Double(stepCount - 1)) - 0.30 // -0.30 ... +0.70 along ray
-                    let streakOffset = CGSize(
-                        width: rayX * CGFloat(frac * 0.28 * state.radialStreakStrength),
-                        height: rayY * CGFloat(frac * 0.28 * state.radialStreakStrength)
-                    )
-                    let ghostScale = 1.0 + CGFloat(frac * 0.20 * state.radialStreakStrength)
-                    let ghostAlpha = state.opacity * 0.36 * state.radialStreakStrength * (1.0 - abs(frac) * 0.30)
-
-                    Text(state.word.text)
-                        .font(context.font(state.fontSize))
-                        .foregroundStyle(textColor)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .scaleEffect(ghostScale)
-                        .offset(streakOffset)
-                        .shadow(color: .black.opacity(0.42), radius: 8, y: 2)
-                        .blur(radius: min(4.5, state.blurRadius * 0.70 + 1.5))
-                        .opacity(ghostAlpha)
-                }
-            }
-
             HStack(spacing: state.fontSize * Metrics.emojiSpacing) {
                 if side < 0.35 && !isExiting {
                     matchingBadge(for: state.word.text, size: state.fontSize, age: context.position - state.word.start)
@@ -429,8 +406,8 @@ struct AeroplaneStyle: View {
             }
             .lineLimit(1)
             .fixedSize()
-            .shadow(color: .black.opacity(isExiting ? 0.65 : (isForeground ? 0.55 : 0.30)),
-                    radius: isForeground ? 20 : (isExiting ? 14 : 10),
+            .shadow(color: .black.opacity(isForeground ? 0.55 : (isExiting ? 0.42 : 0.30)),
+                    radius: isForeground ? 20 : (isExiting ? 12 : 10),
                     y: isForeground ? 5 : (isExiting ? 3 : 2))
             .blur(radius: state.blurRadius)
             .opacity(state.opacity)

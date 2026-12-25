@@ -1,79 +1,85 @@
 import SwiftUI
 
-/// The 3-zone Sonic Studio shell: Left Navigation Rail + Center Route Workspace + Right Docked Live Inspector.
+/// Liquid Glass Studio Shell: Floating Liquid Glass Sidebar + Unified Top Toolbar + Workspace + Optional Live Preview Pane.
 struct StudioShellView: View {
     @ObservedObject var model: GalleryModel
     @ObservedObject var settings: AppSettings
+    @Environment(\.flatGlass) private var flat
+    @Namespace private var sidebarNamespace
 
     var body: some View {
         GeometryReader { geo in
-            let inspectorW: CGFloat = geo.size.width < 1100 ? 268 : StudioLayout.inspectorWidth
-            let compactHeader = (geo.size.width - StudioLayout.railWidth - (model.inspectorOpen ? inspectorW : 0)) < 540
+            let inspectorW: CGFloat = geo.size.width < 1100 ? 278 : StudioLayout.inspectorWidth
+            let showsInspector = model.route == .effects && model.inspectorOpen
+            let workspaceW = geo.size.width - StudioLayout.railWidth - (showsInspector ? inspectorW : 0)
+            let compactHeader = workspaceW < 540
+
             ZStack {
                 StudioAmbientBackground()
 
                 HStack(spacing: 0) {
-                    leftRail
+                    floatingSidebar
+                        .padding(.top, 10)
+                        .padding(.bottom, 10)
+                        .padding(.leading, 10)
+
                     workspaceColumn(compactHeader: compactHeader)
-                    if model.inspectorOpen {
+
+                    if showsInspector {
                         EffectInspectorView(model: model, settings: settings, stills: model.stills, width: inspectorW)
+                            .padding(.top, 10)
+                            .padding(.bottom, 10)
+                            .padding(.trailing, 10)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
-                .animation(settings.reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.88), value: model.inspectorOpen)
+                .animation(settings.reduceMotion ? nil : StudioMotion.spring, value: showsInspector)
+                .animation(settings.reduceMotion ? nil : StudioMotion.snappy, value: model.route)
             }
         }
         .background(searchShortcut)
     }
 
-    // MARK: Left Navigation Rail
+    // MARK: Floating Liquid Glass Sidebar
 
-    private var leftRail: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Room for macOS traffic lights (fullSizeContentView titlebar)
-            Color.clear.frame(height: 36)
+    private var floatingSidebar: some View {
+        let sidebarShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let sidebarWidth = StudioLayout.railWidth - 10
+        return VStack(alignment: .leading, spacing: 0) {
+            // Clearance for macOS traffic lights under fullSizeContentView
+            Color.clear.frame(height: 28)
 
             // Brand header
             HStack(spacing: 10) {
-                StudioBrandMark(size: 32)
+                StudioBrandMark(size: 30)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Sonic")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 15.5, weight: .bold))
                         .foregroundStyle(StudioPalette.textPrimary)
                     Text("STUDIO")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .tracking(1.3)
-                        .foregroundStyle(StudioPalette.amber.opacity(0.9))
+                        .foregroundStyle(StudioPalette.amber.opacity(0.92))
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 18)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 16)
 
-            // Primary Store group
-            railGroupHeader("EFFECTS STORE")
-            VStack(spacing: 2) {
-                railButton(.discover)
-                railButton(.library, badge: settings.favouriteStyles.isEmpty ? nil : "\(settings.favouriteStyles.count)")
+            // 6 Consolidated Routes
+            StudioGlassContainer(spacing: 4) {
+                VStack(spacing: 3) {
+                    ForEach(StudioRoute.allCases) { route in
+                        railButton(route)
+                    }
+                }
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 10)
-
-            // Studio editors group
-            railGroupHeader("STUDIO")
-                .padding(.top, 18)
-            VStack(spacing: 2) {
-                railButton(.lockScreen)
-                railButton(.typography)
-                railButton(.connections)
-                railButton(.youtubeGuide)
-                railButton(.extraFeatures)
-            }
-            .padding(.horizontal, 10)
 
             Spacer(minLength: 12)
 
-            // Update notice if waiting
+            // Pending update notice
             if let updater = model.updater, let pending = updater.pending {
                 Button { updater.act() } label: {
                     HStack(spacing: 7) {
@@ -84,49 +90,52 @@ struct StudioShellView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(StudioPalette.textPrimary)
                             .lineLimit(1)
-                        Spacer()
+                        Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                    .background(StudioPalette.subtleBrandTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioPalette.hairlineAccent, lineWidth: 1))
+                    .studioGlassSurface(
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                        tone: .accent,
+                        interactive: true,
+                        fallbackFill: Color(red: 0.19, green: 0.11, blue: 0.12),
+                        stroke: StudioPalette.hairlineAccent
+                    )
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .padding(.bottom, 8)
             }
 
-            // Settings link
-            VStack(spacing: 2) {
-                railButton(.settings)
-            }
+            // Compact live player status chip
+            PlayerStatusChip(
+                link: model.playerLink,
+                monitor: model.monitor,
+                onTap: { model.navigate(to: .players) }
+            )
             .padding(.horizontal, 10)
             .padding(.bottom, 10)
-
-            // Compact live player status pill
-            playerStatusPill
-                .padding(.horizontal, 12)
-                .padding(.bottom, 14)
         }
-        .frame(width: StudioLayout.railWidth)
-        .background(StudioPalette.rail.opacity(0.92))
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(StudioPalette.hairline).frame(width: 1)
-        }
+        .frame(width: sidebarWidth)
+        .frame(maxHeight: .infinity)
+        .studioGlassSurface(
+            in: sidebarShape,
+            tone: .clear,
+            fallbackFill: StudioPalette.rail,
+            stroke: flat ? StudioPalette.hairline : nil
+        )
+        .shadow(color: .black.opacity(flat ? 0.25 : 0.18), radius: 16, y: 6)
     }
 
-    private func railGroupHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .semibold))
-            .tracking(1.0)
-            .foregroundStyle(StudioPalette.textTertiary)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 6)
-    }
-
-    private func railButton(_ route: StudioRoute, badge: String? = nil) -> some View {
+    @ViewBuilder
+    private func railButton(_ route: StudioRoute) -> some View {
         let selected = model.route == route
-        return Button { model.navigate(to: route) } label: {
+        let pillShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let badge: String? = (route == .effects && !settings.favouriteStyles.isEmpty)
+            ? "\(settings.favouriteStyles.count)"
+            : nil
+
+        Button { model.navigate(to: route) } label: {
             HStack(spacing: 9) {
                 Image(systemName: route.symbol)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
@@ -140,40 +149,36 @@ struct StudioShellView: View {
                 Spacer(minLength: 4)
 
                 if let badge {
-                    Text(badge)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Color.white.opacity(selected ? 0.14 : 0.08), in: Capsule())
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(selected ? StudioPalette.amber : StudioPalette.textTertiary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(selected ? 0.14 : 0.07), in: Capsule())
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(StudioPalette.subtleBrandTint)
-                }
-            }
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(StudioPalette.hairlineAccent, lineWidth: 1)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .frame(height: 35)
+            .modifier(
+                StudioSelectableGlassModifier(
+                    selected: selected,
+                    shape: pillShape,
+                    tint: StudioPalette.coral.opacity(0.28),
+                    fallbackFill: nil,
+                    fallbackTint: StudioPalette.subtleBrandTint,
+                    stroke: StudioPalette.hairlineAccent,
+                    glassID: "activeRoute",
+                    namespace: sidebarNamespace
+                )
+            )
+            .contentShape(pillShape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var playerStatusPill: some View {
-        PlayerStatusChip(
-            link: model.playerLink,
-            monitor: model.monitor,
-            onTap: { model.navigate(to: .connections) }
-        )
     }
 
     // MARK: Center Workspace
@@ -181,7 +186,8 @@ struct StudioShellView: View {
     private func workspaceColumn(compactHeader: Bool) -> some View {
         VStack(spacing: 0) {
             workspaceHeader(compact: compactHeader)
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
 
             ScrollView(.vertical) {
                 routeContent(compact: compactHeader)
@@ -193,7 +199,8 @@ struct StudioShellView: View {
     }
 
     private func workspaceHeader(compact: Bool) -> some View {
-        HStack(spacing: compact ? 8 : 12) {
+        let barShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return HStack(spacing: compact ? 8 : 12) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.route.title)
                     .font(.system(size: compact ? 15 : 16, weight: .semibold))
@@ -210,39 +217,38 @@ struct StudioShellView: View {
 
             Spacer(minLength: 6)
 
+            if !compact {
+                HeaderNowPlayingPill(monitor: model.monitor) {
+                    model.navigate(to: .players)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+
             if model.route.showsStoreControls {
                 StudioSearchField(text: $model.searchQuery, focusTick: model.searchFocusTick)
-                    .frame(minWidth: compact ? 130 : 180, maxWidth: compact ? 190 : 260)
+                    .frame(width: compact ? 140 : 172)
 
-                layoutToggle
+                StudioGlassContainer(spacing: 6) {
+                    HStack(spacing: 6) {
+                        layoutToggle
+                        inspectorToggle
+                    }
+                }
             }
-
-            // Inspector collapse button
-            Button { model.inspectorOpen.toggle() } label: {
-                Image(systemName: "sidebar.right")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(model.inspectorOpen ? StudioPalette.amber : StudioPalette.textSecondary)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        model.inspectorOpen ? StudioPalette.coral.opacity(0.14) : Color.white.opacity(0.055),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(model.inspectorOpen ? StudioPalette.hairlineAccent : StudioPalette.hairline, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help(model.inspectorOpen ? "Hide Inspector" : "Show Inspector")
-            .accessibilityLabel(model.inspectorOpen ? "Hide Inspector" : "Show Inspector")
         }
-        .padding(.horizontal, compact ? 16 : 24)
+        .padding(.horizontal, compact ? 14 : 16)
         .frame(height: StudioLayout.headerHeight)
-        .background(StudioPalette.canvas.opacity(0.75))
+        .studioGlassSurface(
+            in: barShape,
+            tone: .clear,
+            fallbackFill: StudioPalette.rail,
+            stroke: flat ? StudioPalette.hairline : nil
+        )
     }
 
     private var layoutToggle: some View {
-        HStack(spacing: 2) {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return HStack(spacing: 2) {
             ForEach(StoreLayoutMode.allCases) { mode in
                 let active = model.layoutMode == mode
                 Button { model.layoutMode = mode } label: {
@@ -250,8 +256,10 @@ struct StudioShellView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(active ? StudioPalette.textPrimary : StudioPalette.textTertiary)
                         .frame(width: 26, height: 26)
-                        .background(active ? Color.white.opacity(0.12) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(
+                            active ? Color.white.opacity(0.14) : .clear,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
                 }
                 .buttonStyle(.plain)
                 .help(mode.label)
@@ -259,29 +267,54 @@ struct StudioShellView: View {
             }
         }
         .padding(2)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
+        .studioGlassSurface(
+            in: shape,
+            tone: .tinted(StudioPalette.glassTintControl),
+            interactive: true,
+            fallbackFill: StudioPalette.card
+        )
+    }
+
+    private var inspectorToggle: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return Button { model.inspectorOpen.toggle() } label: {
+            Image(systemName: "sidebar.right")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(model.inspectorOpen ? StudioPalette.amber : StudioPalette.textSecondary)
+                .frame(width: 30, height: 30)
+                .studioGlassSurface(
+                    in: shape,
+                    tone: model.inspectorOpen ? .accent : .tinted(StudioPalette.glassTintControl),
+                    interactive: true,
+                    fallbackFill: model.inspectorOpen ? Color(red: 0.22, green: 0.12, blue: 0.12) : StudioPalette.card,
+                    stroke: model.inspectorOpen ? StudioPalette.hairlineAccent : nil
+                )
+        }
+        .buttonStyle(.plain)
+        .help(model.inspectorOpen ? "Hide Live Preview" : "Show Live Preview")
+        .accessibilityLabel(model.inspectorOpen ? "Hide Live Preview" : "Show Live Preview")
     }
 
     @ViewBuilder
     private func routeContent(compact: Bool) -> some View {
         switch model.route {
-        case .discover:
+        case .effects:
             EffectsStoreView(model: model, settings: settings, stills: model.stills, compact: compact)
-        case .library:
-            EffectsLibraryView(model: model, settings: settings, stills: model.stills)
+        case .appearance:
+            AppearanceStudioView(model: model, settings: settings)
         case .lockScreen:
             LockScreenStudioView(settings: settings)
-        case .typography:
-            TypographyStudioView(settings: settings)
-        case .connections:
-            ConnectionsStudioView(model: model, settings: settings)
-        case .youtubeGuide:
-            YouTubeGuideView(model: model)
-        case .extraFeatures:
-            ExtraFeaturesView(settings: settings, engine: model.engine, monitor: model.monitor,
-                              sleepTimer: model.sleepTimer, powerMonitor: model.powerMonitor,
-                              viewModel: model.extraFeaturesVM)
+        case .players:
+            PlayersSyncStudioView(model: model, settings: settings)
+        case .features:
+            ExtraFeaturesView(
+                settings: settings,
+                engine: model.engine,
+                monitor: model.monitor,
+                sleepTimer: model.sleepTimer,
+                powerMonitor: model.powerMonitor,
+                viewModel: model.extraFeaturesVM
+            )
         case .settings:
             SettingsStudioView(model: model, loginItem: model.loginItem, updater: model.updater)
         }
@@ -304,7 +337,46 @@ private extension AppUpdater.Pending {
     }
 }
 
-/// Compact live player status indicator at the bottom of the left navigation rail.
+/// Live now-playing / connection status pill inside the unified top toolbar.
+private struct HeaderNowPlayingPill: View {
+    @ObservedObject var monitor: NowPlayingMonitor
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(monitor.isPlaying ? StudioPalette.liveGreen : (monitor.track != nil ? StudioPalette.amber : StudioPalette.textTertiary))
+                    .frame(width: 6.5, height: 6.5)
+
+                if let track = monitor.track {
+                    Text("\(track.title) — \(track.artist)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(StudioPalette.textPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 160, alignment: .leading)
+                } else {
+                    Text("No music playing")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(StudioPalette.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .studioGlassSurface(
+                in: Capsule(),
+                tone: .tinted(StudioPalette.glassTintControl),
+                interactive: true,
+                fallbackFill: StudioPalette.card
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Open Players & Sync")
+    }
+}
+
+/// Compact live player status indicator at the bottom of the floating Liquid Glass sidebar.
 private struct PlayerStatusChip: View {
     @ObservedObject var link: PlayerLink
     @ObservedObject var monitor: NowPlayingMonitor
@@ -315,6 +387,7 @@ private struct PlayerStatusChip: View {
         let musicHealth = link.health(of: .music, source: monitor.player, isPlaying: monitor.isPlaying)
         let youtubeHealth = link.health(of: .youtube, source: monitor.player, isPlaying: monitor.isPlaying)
         let trackTitle = monitor.track?.title
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
         Button(action: onTap) {
             HStack(spacing: 9) {
@@ -334,7 +407,7 @@ private struct PlayerStatusChip: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(StudioPalette.textPrimary)
                         .lineLimit(1)
-                    Text(trackTitle != nil ? (monitor.player ?? "Playing") : "Manage connections")
+                    Text(trackTitle != nil ? (monitor.player ?? "Playing") : "Players & sync")
                         .font(.system(size: 10))
                         .foregroundStyle(StudioPalette.textTertiary)
                         .lineLimit(1)
@@ -346,11 +419,15 @@ private struct PlayerStatusChip: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .studioGlassSurface(
+                in: shape,
+                tone: .tinted(StudioPalette.glassTintControl),
+                interactive: true,
+                fallbackFill: StudioPalette.card
+            )
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .help("Open player connections & timing")
+        .help("Open Players & Sync")
     }
 }

@@ -1,52 +1,62 @@
 import Combine
 import SwiftUI
 
-/// Primary routes in Sonic Studio's left navigation rail.
+/// Primary 6-route navigation for Sonic Studio.
 enum StudioRoute: String, CaseIterable, Identifiable {
-    case discover, library, lockScreen, typography, connections, youtubeGuide, extraFeatures, settings
+    case effects, appearance, lockScreen, players, features, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .discover: return "Discover"
-        case .library: return "Library"
+        case .effects: return "Effects"
+        case .appearance: return "Appearance"
         case .lockScreen: return "Lock Screen"
-        case .typography: return "Typography"
-        case .connections: return "Connections"
-        case .youtubeGuide: return "YouTube Setup"
-        case .extraFeatures: return "Extra Features"
+        case .players: return "Players & Sync"
+        case .features: return "Features"
         case .settings: return "Settings"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .discover: return "Curated lyric effects & visualizers"
-        case .library: return "Your favourites and installed effects"
-        case .lockScreen: return "Album backdrop, clocks & display rules"
-        case .typography: return "Typeface, scale & colour sync"
-        case .connections: return "Music players & lyric timing"
-        case .youtubeGuide: return "No-extension Chrome guide & live verification"
-        case .extraFeatures: return "12 toggles for display, lyrics & smart controls"
-        case .settings: return "Updates, shortcuts & about Sonic"
+        case .effects: return "24 lyric effects & favourites"
+        case .appearance: return "Typeface, scale, colour palette, flow & placement"
+        case .lockScreen: return "Album backdrop, clocks, particles & displays"
+        case .players: return "Spotify, Apple Music, YouTube & lyric sync"
+        case .features: return "Display, lyric helpers & smart playback controls"
+        case .settings: return "Startup, global shortcuts, updates & about"
         }
     }
 
     var symbol: String {
         switch self {
-        case .discover: return "sparkles"
-        case .library: return "square.grid.2x2"
+        case .effects: return "sparkles"
+        case .appearance: return "textformat"
         case .lockScreen: return "lock.display"
-        case .typography: return "textformat"
-        case .connections: return "waveform.badge.mic"
-        case .youtubeGuide: return "checkmark.shield"
-        case .extraFeatures: return "wand.and.stars"
+        case .players: return "waveform"
+        case .features: return "wand.and.stars"
         case .settings: return "gearshape"
         }
     }
 
-    var showsStoreControls: Bool { self == .discover || self == .library }
+    var showsStoreControls: Bool { self == .effects }
+}
+
+/// Top-level filter scope in the consolidated Effects Store.
+enum StoreScope: String, CaseIterable, Identifiable {
+    case all = "All Effects"
+    case favourites = "Favourites"
+
+    var id: String { rawValue }
+}
+
+/// Sub-sections inside the consolidated Players & Sync route.
+enum PlayersSection: String, CaseIterable, Identifiable {
+    case connections = "Connections & Timing"
+    case youtube = "YouTube Setup & Live Check"
+
+    var id: String { rawValue }
 }
 
 /// Display density for Effects Store catalogs.
@@ -70,7 +80,7 @@ enum StoreLayoutMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Capability filter pills in the Discover Effects Store.
+/// Capability filter pills in the Effects Store.
 enum CapabilityFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case artworkReactive = "Artwork-reactive"
@@ -104,7 +114,7 @@ enum CapabilityFilter: String, CaseIterable, Identifiable {
     }
 }
 
-/// Curated editorial categories for the Discover Effects Store.
+/// Curated editorial categories for the Effects Store.
 enum StoreCategory: String, CaseIterable, Identifiable {
     case all = "All"
     case kinetic = "Kinetic type"
@@ -114,55 +124,12 @@ enum StoreCategory: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// The window's legacy menu identifiers (retained for compatibility with panel helpers and self-checks).
-enum GalleryMenu: String, CaseIterable {
-    case size, font, clock, lockScreen, aesthetics, spotify, music, youtube, settings, about
-
-    /// The lyric settings in the bar at the bottom centre; the players and Settings sit at the top right.
-    static let lyricSettings: [GalleryMenu] = [.size, .font, .clock, .lockScreen, .aesthetics]
-
-    /// Unfolds above its button in the bottom bar; every other panel opens at the top right.
-    var hangsFromBottomBar: Bool { Self.lyricSettings.contains(self) }
-
-    init(player: Player) {
-        switch player {
-        case .spotify: self = .spotify
-        case .music: self = .music
-        case .youtube: self = .youtube
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .size: return "Size"
-        case .font: return "Font"
-        case .clock: return "Clock"
-        case .lockScreen: return "Lock Screen"
-        case .aesthetics: return "Aesthetics"
-        case .spotify: return Player.spotify.displayName
-        case .music: return Player.music.displayName
-        case .youtube: return Player.youtube.displayName
-        case .settings: return "Settings"
-        case .about: return "About Sonic"
-        }
-    }
-
-    var player: Player? {
-        switch self {
-        case .spotify: return .spotify
-        case .music: return .music
-        case .youtube: return .youtube
-        default: return nil
-        }
-    }
-}
-
 enum OnboardingStep: Int, CaseIterable {
     case welcome, player, style, done
 }
 
 /// Which control or tile the pointer is over. Kept apart from `GalleryModel` so that moving the mouse
-/// re-evaluates a handful of small views, not the hero. (View-local @State is unavailable: see `WordIcon`.)
+/// re-evaluates a handful of small views, not the whole studio.
 final class GalleryHover: ObservableObject {
     /// A tile starts playing only after the pointer has rested on it this long.
     static let tilePlayDelay = 0.18
@@ -170,8 +137,6 @@ final class GalleryHover: ObservableObject {
     @Published private(set) var control: String?
     @Published private(set) var tile: LyricStyle?
     @Published private(set) var playingTile: LyricStyle?
-    /// The pointer is over the player pill. Its own flag: the icons inside it set `control`.
-    @Published private(set) var playerDock = false
     private(set) var playingSince = Date()
     private var playStart: DispatchWorkItem?
 
@@ -183,12 +148,7 @@ final class GalleryHover: ObservableObject {
         }
     }
 
-    func setPlayerDock(_ hovered: Bool) {
-        if playerDock != hovered { playerDock = hovered }
-    }
-
     func setTile(_ style: LyricStyle, hovered: Bool) {
-        // Leaving tile A can be reported after entering tile B; only the tile on record may clear it.
         guard hovered ? tile != style : tile == style else { return }
         playStart?.cancel()
         if playingTile != nil { playingTile = nil }
@@ -203,11 +163,9 @@ final class GalleryHover: ObservableObject {
     }
 }
 
-/// Everything the window's views share: what is being browsed, which panel is open, and when to stop animating.
+/// Shared state for the Sonic Studio window.
 final class GalleryModel: ObservableObject {
-    /// Scrolling counts as still going for this long after the last movement, so stills do not flicker back to live.
     private static let scrollTail = 0.25
-    /// First-run previews start part-way through a line, so there are words on screen at once.
     private static let onboardingHeadStart = 1.3
 
     let settings: AppSettings
@@ -225,35 +183,34 @@ final class GalleryModel: ObservableObject {
 
     @Published private(set) var browsed: LyricStyle
     @Published private(set) var heroSince: Date
-    @Published var route: StudioRoute = .discover
+    @Published var route: StudioRoute = .effects
+    @Published var storeScope: StoreScope = .all
+    @Published var playersSection: PlayersSection = .connections
     @Published var searchQuery = ""
     @Published var categoryFilter: StoreCategory = .all
     @Published var capabilityFilter: CapabilityFilter = .all
     @Published var layoutMode: StoreLayoutMode = .grid
     @Published var inspectorOpen = true
     @Published var searchFocusTick = 0
-    @Published var menu: GalleryMenu? {
-        // The card shrinks back to the pill away from the pointer, and no hover exit may follow.
-        didSet { if oldValue?.player != menu?.player { hover.setPlayerDock(false) } }
-    }
+
+    // Placement hooks wired by AppDelegate (M5); default to false/nil for standalone diagnostics.
+    @Published var placementActive = false
+    var onTogglePlacement: (() -> Void)? = nil
+    var onResetPlacement: (() -> Void)? = nil
+
     /// The window cannot be seen (hidden, covered, minimised, app in the background, screen locked).
     @Published var suspended = false { didSet { applyPause() } }
     @Published private(set) var scrolling = false { didSet { applyPause() } }
     @Published var heroOffscreen = false
     @Published private(set) var onboarding: Bool
-    /// The release notes the What's New pop-up shows: those not seen yet, once, after an update.
     @Published private(set) var whatsNew: [ReleaseNotes]
-    /// The What's New pop-up is on screen.
     @Published var whatsNewOpen = false
-    /// Waiting for the window to appear, so the pop-up's bounce is seen.
     private var whatsNewPending = false
     @Published private(set) var onboardingStep = OnboardingStep.welcome
     private var scrollEnd: DispatchWorkItem?
     private let watchesPlayers: Bool
     private var isShutDown = false
 
-    /// `onboarding` overrides the saved first-run flag, and `watchPlayers: false` keeps the players from
-    /// being polled (the render tool uses both; nothing is written).
     init(settings: AppSettings, engine: LyricEngine, monitor: NowPlayingMonitor, playerLink: PlayerLink, updater: AppUpdater? = nil,
          sleepTimer: SleepTimer? = nil, powerMonitor: PowerAndScreenMonitor? = nil,
          onboarding: Bool? = nil, watchPlayers: Bool = true, showsWhatsNew: Bool = true) {
@@ -276,16 +233,12 @@ final class GalleryModel: ObservableObject {
             whatsNew = WhatsNew.toShow(in: releases, current: current, lastSeen: settings.lastSeenVersion,
                                        onboardingDone: !showsOnboarding)
         } else {
-            // The render tool previews what a copy from before What's New is shown, and records nothing.
             whatsNew = WhatsNew.unseen(in: releases, current: current, lastSeen: WhatsNew.baseline)
         }
         heroSince = Date().addingTimeInterval(showsOnboarding ? -Self.onboardingHeadStart : 0)
-        // The Visual styles need their word pictures looked up before the first preview is drawn.
         WordVisuals.shared.prepare(words: DemoTrack.lyrics.words.map(\.text))
         playerLink.isWatched = watchPlayers
         whatsNewPending = showsWhatsNew && !whatsNew.isEmpty
-        // With notes to show, they count as seen only once the pop-up is up (presentWhatsNew); with none, now.
-        // Never on notes that failed to load, which would lose them.
         if showsWhatsNew, whatsNew.isEmpty, !releases.isEmpty { recordWhatsNewSeen() }
     }
 
@@ -296,25 +249,35 @@ final class GalleryModel: ObservableObject {
         playerLink.isWatched = false
     }
 
+    // MARK: Placement Hooks
+
+    func togglePlacement() {
+        onTogglePlacement?()
+    }
+
+    func resetPlacement() {
+        if let onResetPlacement {
+            onResetPlacement()
+        } else {
+            settings.lyricOffset = .zero
+        }
+    }
+
     // MARK: What's New
 
     private static let whatsNewDelay = 0.45
 
-    /// Springs the pop-up in a moment after the window comes up: it overshoots and settles back, a small kick that
-    /// says "look here". With Reduce Motion it fades in.
     func presentWhatsNew() {
         guard whatsNewPending else { return }
         whatsNewPending = false
         let calm = settings.reduceMotion
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.whatsNewDelay) { [weak self] in
-            // A window closed before then shows it next time, since nothing was recorded.
             guard let self, !isShutDown else { return }
             withAnimation(calm ? .easeOut(duration: 0.25) : .spring(response: 0.55, dampingFraction: 0.55)) { self.whatsNewOpen = true }
             recordWhatsNewSeen()
         }
     }
 
-    /// Never lowered by running an older copy, so a later update is not announced twice.
     private func recordWhatsNewSeen() {
         let current = AppUpdater.currentVersion
         if settings.lastSeenVersion.map({ WhatsNew.isNewer(current, than: $0) }) ?? true { settings.lastSeenVersion = current }
@@ -340,31 +303,26 @@ final class GalleryModel: ObservableObject {
 
     func step(_ delta: Int) { browse(Self.stepped(from: browsed, by: delta)) }
 
-    /// Makes the browsed style the one the overlay uses.
     func select() {
         if settings.style != browsed { settings.style = browsed }
     }
 
-    /// Inspects a style in the live Inspector without altering the active desktop/lock-screen overlay.
     func inspect(_ style: LyricStyle) {
         browse(style)
         if !inspectorOpen { inspectorOpen = true }
     }
 
-    /// Applies an effect immediately and updates the Inspector to reflect it.
     func apply(_ style: LyricStyle) {
         browse(style)
         if settings.style != style { settings.style = style }
     }
 
-    /// Switches the active Sonic Studio sidebar route.
     func navigate(to next: StudioRoute) {
         if route != next { route = next }
     }
 
-    /// Focuses the store search field, switching to Discover if needed.
     func focusSearch() {
-        if !route.showsStoreControls { route = .discover }
+        if !route.showsStoreControls { route = .effects }
         searchFocusTick += 1
     }
 
@@ -382,22 +340,17 @@ final class GalleryModel: ObservableObject {
 
     var filteredStyles: [LyricStyle] {
         LyricStyle.allCases.filter { style in
+            let matchesScope = storeScope == .all || settings.favouriteStyles.contains(style)
             let matchesCategory = categoryFilter == .all || style.category == categoryFilter.rawValue
-            return matchesCategory
+            return matchesScope
+                && matchesCategory
                 && style.matches(capability: capabilityFilter)
                 && style.matches(searchQuery: searchQuery)
         }
     }
 
-    var libraryStyles: [LyricStyle] {
-        LyricStyle.allCases.filter { $0.matches(searchQuery: searchQuery) }
-    }
-
     var inspectedStyle: LyricStyle { browsed }
 
-    func toggle(_ menu: GalleryMenu) { self.menu = self.menu == menu ? nil : menu }
-
-    /// The song playing now, which the playing previews follow.
     var live: LivePreviewSource { LivePreviewSource(engine: engine, monitor: monitor) }
 
     var heroDemo: StyleDemo {
@@ -405,7 +358,6 @@ final class GalleryModel: ObservableObject {
                   paused: suspended || heroOffscreen || scrolling)
     }
 
-    /// Tiles fall back to their still picture whenever animating one would be wasted or would stutter.
     var tilesStillOnly: Bool { suspended || scrolling }
 
     private func restartHero() { heroSince = Date().addingTimeInterval(onboarding ? -Self.onboardingHeadStart : 0) }
@@ -424,7 +376,6 @@ final class GalleryModel: ObservableObject {
     }
 
     private func applyPause() {
-        // A late scroll or visibility change must not restart what closing the window stopped.
         guard !isShutDown else { return }
         stills.paused = suspended || scrolling
         playerLink.isWatched = watchesPlayers && !suspended
@@ -442,7 +393,6 @@ final class GalleryModel: ObservableObject {
     }
 
     func finishOnboarding() {
-        // The style picked along the way becomes the one in use.
         select()
         settings.onboardingDone = true
         onboarding = false

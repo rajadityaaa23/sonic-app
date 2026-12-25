@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Owns the Sonic window. The window is made once; its SwiftUI content and model are rebuilt each
-/// time it is shown after a close, so a closed window costs nothing. Also reports where the window is,
-/// so the lyrics overlay can step aside on that display.
+/// Owns the Sonic Studio window. Rebuilds its SwiftUI content and model per open session so a closed
+/// window releases previews and stills cleanly, while reporting active display presence to `AppDelegate`.
 final class GalleryWindowController: NSObject, NSWindowDelegate {
     private enum Metrics {
         static let size = NSSize(width: 1200, height: 760)
@@ -15,6 +14,7 @@ final class GalleryWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: GalleryModel?
     private var lastDisplay: UInt32?
+
     /// Called when the display the window is being used on changes (including to or from "none").
     var onPresenceChange: () -> Void = {}
     /// Pushed in by the lock monitor: nothing in the window animates behind the lock screen.
@@ -45,10 +45,8 @@ final class GalleryWindowController: NSObject, NSWindowDelegate {
         let window = self.window ?? makeWindow()
         self.window = window
         if model == nil { installContent(in: window) }
-        // A menu-bar app has no Dock icon; the window gets one for as long as it is open.
         NSApp.setActivationPolicy(.regular)
         if window.isMiniaturized { window.deminiaturize(nil) }
-        // The policy change has to settle before the app can come forward.
         DispatchQueue.main.async { [weak self] in
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -62,21 +60,25 @@ final class GalleryWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Metrics.size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: Metrics.size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         window.title = "Sonic"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.toolbarStyle = .unified
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = StudioPalette.canvasNS
+        window.isOpaque = false
         window.isMovableByWindowBackground = true
         window.minSize = Metrics.minSize
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
         window.center()
-        // Restores the last position and size when there is one, and saves them from now on.
         window.setFrameAutosaveName(Metrics.autosaveName)
         return window
     }
@@ -85,7 +87,6 @@ final class GalleryWindowController: NSObject, NSWindowDelegate {
         let model = makeModel()
         self.model = model
         let hosting = NSHostingView(rootView: GalleryView(model: model))
-        // The content runs under the transparent title bar, and must not dictate the window's size limits.
         hosting.safeAreaRegions = []
         hosting.sizingOptions = []
         let container = NSView(frame: window.contentLayoutRect)
@@ -97,7 +98,6 @@ final class GalleryWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Presence
 
-    /// Recomputes whether the window can be seen (pausing everything in it when not) and where it is.
     func refreshPresence() {
         let inView = window.map(Self.isInView) ?? false
         let suspended = !inView || locked || !NSApp.isActive
@@ -116,13 +116,10 @@ final class GalleryWindowController: NSObject, NSWindowDelegate {
     func windowDidDeminiaturize(_ notification: Notification) { refreshPresence() }
 
     func windowWillClose(_ notification: Notification) {
-        // Dropping the content and model stops every preview and frees the stills.
         model?.shutDown()
         model = nil
         window?.contentView = NSView()
-        // The window still counts as visible inside this callback; look again once it has gone.
         DispatchQueue.main.async { [weak self] in
-            // A show() that got in first has already made a new model and asked for the Dock icon; leave it.
             if self?.model == nil { NSApp.setActivationPolicy(.accessory) }
             self?.refreshPresence()
         }

@@ -13,11 +13,11 @@ extension OnboardingStep {
     var message: String {
         switch self {
         case .welcome:
-            return "Sonic watches what plays in Spotify or Apple Music and renders word-synced lyric effects across your Mac's desktop and lock screen."
+            return "Sonic watches what plays in Spotify, Apple Music, or YouTube and renders word-synced lyric effects across your Mac's desktop and lock screen."
         case .player:
             return "Sonic asks your player which song is playing and how far along it is. macOS prompts once per player: open yours, then choose Allow."
         case .style:
-            return "\(LyricStyle.allCases.count) handcrafted effects to explore. Switch anytime in the Discover store or right from the menu bar."
+            return "\(LyricStyle.allCases.count) handcrafted effects to explore. Switch anytime in the Effects store or right from the menu bar."
         case .done:
             return "Start a song and lock your screen to see Sonic live. Sonic Studio stays one click away in your menu bar."
         }
@@ -32,12 +32,12 @@ extension OnboardingStep {
     }
 }
 
-/// First-run onboarding styled to match Sonic Studio's obsidian glass and coral-amber accents.
+/// First-run 4-step Liquid Glass onboarding flow: Welcome, Player, Style, and Done.
 struct OnboardingView: View {
     private enum Metrics {
         static let textWidth: CGFloat = 400
         static let sideMaxWidth: CGFloat = 600
-        static let columnSpacing: CGFloat = 56
+        static let columnSpacing: CGFloat = 52
         static let previewAspect: CGFloat = 1.6
         static let previewCorner: CGFloat = 18
         static let thumbColumns = 6
@@ -50,23 +50,27 @@ struct OnboardingView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var stills: StyleStills
     @Environment(\.flatGlass) private var flat
+    @Namespace private var glassNamespace
 
     var body: some View {
         let step = model.onboardingStep
+        let calm = settings.reduceMotion
         ZStack {
             StudioAmbientBackground()
 
-            HStack(spacing: Metrics.columnSpacing) {
-                textColumn(step)
-                    .frame(width: Metrics.textWidth, alignment: .leading)
-                sideColumn(step)
-                    .frame(maxWidth: Metrics.sideMaxWidth)
+            StudioGlassContainer(spacing: 18) {
+                HStack(spacing: Metrics.columnSpacing) {
+                    textColumn(step)
+                        .frame(width: Metrics.textWidth, alignment: .leading)
+                    sideColumn(step)
+                        .frame(maxWidth: Metrics.sideMaxWidth)
+                }
             }
             .padding(.horizontal, 60)
-            .padding(.vertical, 64)
+            .padding(.vertical, 56)
         }
-        .animation(.easeInOut(duration: 0.25), value: step)
-        .animation(.easeInOut(duration: 0.35), value: model.browsed)
+        .animation(calm ? nil : StudioMotion.spring, value: step)
+        .animation(calm ? nil : StudioMotion.spring, value: model.browsed)
     }
 
     // MARK: Left Column
@@ -74,18 +78,18 @@ struct OnboardingView: View {
     private func textColumn(_ step: OnboardingStep) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                StudioBrandMark(size: 36)
-                VStack(alignment: .leading, spacing: 0) {
+                StudioBrandMark(size: 38)
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Sonic")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16.5, weight: .bold))
                         .foregroundStyle(StudioPalette.textPrimary)
                     Text("STUDIO")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(1.3)
+                        .tracking(1.4)
                         .foregroundStyle(StudioPalette.amber)
                 }
             }
-            .padding(.bottom, 28)
+            .padding(.bottom, 26)
 
             progress(step)
 
@@ -94,25 +98,27 @@ struct OnboardingView: View {
                 .foregroundStyle(StudioPalette.textPrimary)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
+                .padding(.top, 16)
 
             Text(step.message)
                 .font(.system(size: 14))
                 .foregroundStyle(StudioPalette.textSecondary)
-                .lineSpacing(3)
+                .lineSpacing(3.5)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 12)
 
-            HStack(spacing: 10) {
-                Button(step.actionTitle) { model.advanceOnboarding() }
-                    .buttonStyle(StudioPrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
-                if step != .welcome {
-                    Button("Back") { model.retreatOnboarding() }
-                        .buttonStyle(StudioSecondaryButtonStyle())
+            StudioGlassContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button(step.actionTitle) { model.advanceOnboarding() }
+                        .buttonStyle(StudioPrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                    if step != .welcome {
+                        Button("Back") { model.retreatOnboarding() }
+                            .buttonStyle(StudioGlassButtonStyle())
+                    }
                 }
             }
-            .padding(.top, 26)
+            .padding(.top, 28)
         }
         .id(step)
         .transition(.opacity)
@@ -123,11 +129,26 @@ struct OnboardingView: View {
         return HStack(spacing: 10) {
             HStack(spacing: 5) {
                 ForEach(steps, id: \.self) { each in
-                    Capsule()
-                        .fill(each == step ? StudioPalette.coral : Color.white.opacity(each.rawValue < step.rawValue ? 0.55 : 0.2))
-                        .frame(width: each == step ? 18 : Metrics.dot, height: Metrics.dot)
+                    let active = each == step
+                    let passed = each.rawValue < step.rawValue
+                    Group {
+                        if active {
+                            Capsule().fill(StudioPalette.brandHorizontal)
+                        } else {
+                            Capsule().fill(Color.white.opacity(passed ? 0.55 : 0.20))
+                        }
+                    }
+                    .frame(width: active ? 20 : Metrics.dot, height: Metrics.dot)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .studioGlassSurface(
+                in: Capsule(),
+                tone: .tinted(StudioPalette.glassTintControl),
+                fallbackFill: StudioPalette.card
+            )
+
             Text("Step \(step.rawValue + 1) of \(steps.count)")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(StudioPalette.textTertiary)
@@ -140,20 +161,28 @@ struct OnboardingView: View {
     @ViewBuilder private func sideColumn(_ step: OnboardingStep) -> some View {
         switch step {
         case .welcome, .done:
-            preview
+            preview(badgeExtra: step == .done ? "Ready to play" : nil)
         case .player:
-            VStack(spacing: 14) {
-                ForEach(Player.allCases, id: \.self) { player in
-                    PlayerPanel(player: player, link: model.playerLink, monitor: model.monitor, engine: model.engine,
-                                settings: settings, compact: true)
-                        .padding(18)
+            StudioGlassContainer(spacing: 12) {
+                VStack(spacing: 12) {
+                    ForEach(Player.allCases, id: \.self) { player in
+                        PlayerPanel(
+                            player: player,
+                            link: model.playerLink,
+                            monitor: model.monitor,
+                            engine: model.engine,
+                            settings: settings,
+                            compact: true
+                        )
+                        .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .studioCard(cornerRadius: 16, stroke: StudioPalette.hairlineStrong)
+                        .studioGlassCard(cornerRadius: 16, tone: .regular)
+                    }
                 }
             }
         case .style:
             VStack(spacing: 16) {
-                preview
+                preview(badgeExtra: nil)
                 thumbnails
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
@@ -161,7 +190,7 @@ struct OnboardingView: View {
         }
     }
 
-    private var preview: some View {
+    private func preview(badgeExtra: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.previewCorner, style: .continuous)
         return model.browsed.placeholderColor
             .aspectRatio(Metrics.previewAspect, contentMode: .fit)
@@ -181,15 +210,35 @@ struct OnboardingView: View {
                 }
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(StudioPalette.hairlineStrong, lineWidth: 1))
+            .overlay(shape.strokeBorder(StudioPalette.specularRim, lineWidth: 1))
             .overlay(alignment: .bottomLeading) {
-                HStack(spacing: 6) {
-                    StudioBadge(text: model.browsed.category, tint: Color.black.opacity(0.6),
-                                foreground: StudioPalette.amber, border: StudioPalette.hairlineAccent)
+                HStack(spacing: 8) {
+                    StudioBadge(
+                        text: model.browsed.category,
+                        tint: StudioPalette.coral.opacity(0.24),
+                        foreground: StudioPalette.amber,
+                        border: StudioPalette.hairlineAccent
+                    )
+                    .fixedSize()
                     Text(model.browsed.rawValue)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(StudioPalette.textPrimary)
+                        .lineLimit(1)
+                    if let badgeExtra {
+                        Text("· \(badgeExtra)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(StudioPalette.liveGreen)
+                            .lineLimit(1)
+                    }
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .studioGlassSurface(
+                    in: Capsule(),
+                    tone: .elevated,
+                    fallbackFill: Color.black.opacity(0.72)
+                )
                 .padding(12)
             }
             .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
@@ -220,8 +269,10 @@ struct OnboardingView: View {
                     }
                     .clipShape(shape)
                     .overlay(
-                        shape.strokeBorder(watching ? StudioPalette.amber : StudioPalette.hairline,
-                                           lineWidth: watching ? 2 : 1)
+                        shape.strokeBorder(
+                            watching ? StudioPalette.amber : StudioPalette.hairline,
+                            lineWidth: watching ? 2 : 1
+                        )
                     )
                 Text(style.rawValue)
                     .font(.system(size: 10, weight: watching ? .semibold : .regular))

@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// Small clickable circular toggle button anchored at the bottom-right corner of the lock screen.
+/// Small clickable circular Liquid Glass toggle button anchored at the bottom-right corner of the lock screen.
 /// Displays the current song's sharp, high-detail album cover and toggles lyrics + blur + cover together.
 struct BackdropToggleButton: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var artwork: ArtworkColorSync
     @ObservedObject var presence: OverlayPresence
+    @Environment(\.flatGlass) private var flat
 
     private var isOn: Bool {
         !presence.lockScreenHidden
@@ -44,48 +45,92 @@ struct BackdropToggleButton: View {
                                 .transition(.opacity)
                         }
                         .clipShape(Circle())
+                        .padding(flat ? 0 : 1.5)
                         .animation(.easeInOut(duration: 0.45), value: trackID)
                 } else {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .overlay {
-                            Image(systemName: isOn ? "photo.fill" : "photo")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white.opacity(isOn ? 0.92 : 0.50))
-                        }
-                }
-
-                // Delicate glass rim highlights the circle cleanly against any wallpaper or cover.
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: isOn
-                                ? [.white.opacity(0.85), .white.opacity(0.28), .white.opacity(0.60)]
-                                : [.white.opacity(0.42), .white.opacity(0.14), .white.opacity(0.28)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.5
-                    )
-
-                // Subtle corner badge only when turned off so the cover stays pure and detailed when on.
-                if !isOn {
-                    Image(systemName: "eye.slash.fill")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 17, height: 17)
-                        .background(Circle().fill(Color.black.opacity(0.72)))
-                        .overlay(Circle().strokeBorder(.white.opacity(0.55), lineWidth: 0.8))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .offset(x: 1, y: 1)
+                    Image(systemName: isOn ? "photo.fill" : "photo")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(isOn ? 0.92 : 0.50))
                 }
             }
             .frame(width: 44, height: 44)
+            .modifier(ToggleGlassSurface(isOn: isOn, hasCover: coverImage != nil, flat: flat))
+            .overlay(alignment: .bottomTrailing) {
+                // Subtle corner badge only when turned off so the cover stays pure and detailed when on.
+                if !isOn {
+                    offBadge
+                }
+            }
             .contentShape(Circle())
-            .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
+            .shadow(color: .black.opacity(flat ? 0.42 : 0.28), radius: flat ? 10 : 8, y: 4)
         }
         .buttonStyle(.plain)
         .frame(width: 56, height: 56)
+        .contentShape(Circle())
         .help(isOn ? "Hide lock-screen lyrics & album cover" : "Show lock-screen lyrics & album cover")
+    }
+
+    @ViewBuilder private var offBadge: some View {
+        let icon = Image(systemName: "eye.slash.fill")
+            .font(.system(size: 8.5, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 17, height: 17)
+        if flat {
+            icon
+                .background(Circle().fill(Color.black.opacity(0.76)))
+                .overlay(Circle().strokeBorder(.white.opacity(0.55), lineWidth: 0.8))
+                .offset(x: 1, y: 1)
+        } else {
+            icon
+                .glassEffect(Glass.regular.tint(Color.black.opacity(0.45)), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.40), lineWidth: 0.75))
+                .offset(x: 1, y: 1)
+        }
+    }
+}
+
+private struct ToggleGlassSurface: ViewModifier {
+    let isOn: Bool
+    let hasCover: Bool
+    let flat: Bool
+
+    func body(content: Content) -> some View {
+        if flat {
+            content
+                .background {
+                    if !hasCover {
+                        Circle().fill(StudioPalette.card.opacity(0.90))
+                    }
+                }
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: isOn
+                                    ? [.white.opacity(0.85), .white.opacity(0.28), .white.opacity(0.60)]
+                                    : [.white.opacity(0.42), .white.opacity(0.14), .white.opacity(0.28)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.5
+                        )
+                )
+        } else {
+            content
+                .glassEffect(Glass.regular.interactive(), in: Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: isOn
+                                    ? [.white.opacity(0.45), .white.opacity(0.14), .white.opacity(0.28)]
+                                    : [.white.opacity(0.24), .white.opacity(0.08), .white.opacity(0.16)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.9
+                        )
+                )
+        }
     }
 }

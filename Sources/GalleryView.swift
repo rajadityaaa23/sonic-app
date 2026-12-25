@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The root Sonic Studio window view: shows the restyled first-run onboarding flow on first launch,
-/// otherwise the 3-zone Studio shell (`StudioShellView`), with the `WhatsNewCard` modal overlay and Esc key handling.
+/// Root Sonic Studio window view: presents onboarding on first launch, otherwise the Liquid Glass
+/// 6-route Studio shell (`StudioShellView`), with the `WhatsNewCard` modal overlay and Esc key handling.
 struct GalleryView: View {
     @ObservedObject var model: GalleryModel
 
@@ -36,25 +36,23 @@ struct GalleryView: View {
                     .onTapGesture {}
                     .transition(.opacity)
                 WhatsNewCard(model: model, maxHeight: size.height - 2 * WhatsNewCard.margin)
-                    .transition(calm ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
+                    .transition(calm ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
             }
             .frame(width: size.width, height: size.height)
         }
     }
 
-    /// Esc closes What's New or clears an active store search filter.
+    /// Esc dismisses What's New or clears an active store search filter.
     private var escapeKey: some View {
         Button("Dismiss") {
             if model.whatsNewOpen {
                 model.dismissWhatsNew()
-            } else if model.menu != nil {
-                model.menu = nil
             } else if !model.searchQuery.isEmpty {
                 model.searchQuery = ""
             }
         }
         .keyboardShortcut(.cancelAction)
-        .disabled(model.menu == nil && !model.whatsNewOpen && model.searchQuery.isEmpty)
+        .disabled(!model.whatsNewOpen && model.searchQuery.isEmpty)
         .opacity(0)
         .accessibilityHidden(true)
     }

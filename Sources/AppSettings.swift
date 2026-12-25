@@ -95,6 +95,7 @@ final class AppSettings: ObservableObject {
     static let syncOffsetRange = -1.0...1.0
     static let backdropOpacityRange = 0.0...1.0
     static let backdropBlurRange = 0.0...24.0
+    static let particleAmountRange = 0.25...2.5
 
     private enum Key {
         static let style = "lyricStyle", font = "lyricFont", textScale = "textScale", syncOffset = "syncOffset"
@@ -104,6 +105,7 @@ final class AppSettings: ObservableObject {
         static let ambientFullscreen = "ambientFullscreen"
         static let backdropOpacity = "backdropOpacity", backdropBlur = "backdropBlur"
         static let clockStyle = "lockClockStyle", supersonicEffect = "supersonicEffect"
+        static let particleAmount = "particleAmount"
         static let mapIn3D = "mapIn3D", mapFillsDisplay = "mapFillsDisplay"
         static let pinnedStyles = "pinnedStyles", onboardingDone = "onboardingDone"
         static let lyricOffsetX = "lyricOffsetX", lyricOffsetY = "lyricOffsetY"
@@ -132,6 +134,8 @@ final class AppSettings: ObservableObject {
     @Published var backdropBlur: Double { didSet { defaults.set(backdropBlur, forKey: Key.backdropBlur) } }
     @Published var clockStyle: LockClockStyle { didSet { defaults.set(clockStyle.rawValue, forKey: Key.clockStyle) } }
     @Published var supersonicEffect: Bool { didSet { defaults.set(supersonicEffect, forKey: Key.supersonicEffect) } }
+    /// Multiplier for the max particle count (0.25x...2.5x); actual count still auto-scales with lyric speed.
+    @Published var particleAmount: Double { didSet { defaults.set(particleAmount, forKey: Key.particleAmount) } }
     // Extra Features (12 persisted ON/OFF toggles, also exposed in Studio → Extra Features & menu bar submenu)
     @Published var extraMenuBarLyrics: Bool { didSet { defaults.set(extraMenuBarLyrics, forKey: ExtraFeatureID.menuBarLyrics.rawValue) } }
     @Published var extraTrackBadge: Bool { didSet { defaults.set(extraTrackBadge, forKey: ExtraFeatureID.trackBadge.rawValue) } }
@@ -195,7 +199,8 @@ final class AppSettings: ObservableObject {
         let defaults = UserDefaults.standard
         func bool(_ key: String, default fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         func clamped(_ key: String, _ range: ClosedRange<Double>, default fallback: Double) -> Double {
-            (defaults.object(forKey: key) as? Double).map { min(max($0, range.lowerBound), range.upperBound) } ?? fallback
+            guard let raw = defaults.object(forKey: key) as? Double, raw.isFinite else { return fallback }
+            return min(max(raw, range.lowerBound), range.upperBound)
         }
         style = defaults.string(forKey: Key.style).flatMap(LyricStyle.init(rawValue:)) ?? LyricStyle.allCases[0]
         lyricFlowDirection = defaults.string(forKey: Key.lyricFlowDirection).flatMap(LyricFlowDirection.init(rawValue:)) ?? .backwardToForward
@@ -210,6 +215,7 @@ final class AppSettings: ObservableObject {
         backdropBlur = clamped(Key.backdropBlur, Self.backdropBlurRange, default: 5.0)
         clockStyle = defaults.string(forKey: Key.clockStyle).flatMap(LockClockStyle.init(rawValue:)) ?? .liquidRetina
         supersonicEffect = bool(Key.supersonicEffect, default: true)
+        particleAmount = clamped(Key.particleAmount, Self.particleAmountRange, default: 1.0)
         extraMenuBarLyrics = bool(ExtraFeatureID.menuBarLyrics.rawValue, default: ExtraFeatureDescriptor.descriptor(for: .menuBarLyrics).defaultValue)
         extraTrackBadge = bool(ExtraFeatureID.trackBadge.rawValue, default: ExtraFeatureDescriptor.descriptor(for: .trackBadge).defaultValue)
         extraProgressBar = bool(ExtraFeatureID.progressBar.rawValue, default: ExtraFeatureDescriptor.descriptor(for: .progressBar).defaultValue)

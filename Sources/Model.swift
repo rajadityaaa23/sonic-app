@@ -2,15 +2,17 @@ import Foundation
 
 enum Timing {
     static let pollInterval = 0.5
-    /// Replace the playback anchor only when a new sample disagrees by more than this (avoids jitter).
-    static let resyncThreshold = 0.25
+    /// Gentle phase correction kicks in above this drift so lyrics stay tightly locked without jitter.
+    static let softResyncThreshold = 0.045
+    /// Hard-snap threshold for real seeks or track jumps.
+    static let resyncThreshold = 0.60
     /// Lyrics are shown slightly ahead of the audio so a word lands as it is heard.
-    static let displayLead = 0.18
+    static let displayLead = 0.14
     /// A finished line stays on screen this long before the overlay goes blank.
     static let lineLinger = 0.8
 }
 
-struct Track: Equatable {
+struct Track: Equatable, Hashable {
     let title: String
     let artist: String
     let duration: Double

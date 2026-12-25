@@ -76,9 +76,9 @@ enum WhatsNew {
     }
 }
 
-/// The What's New pop-up: a card in the middle of the window, over a dimmed page, closed only with OK.
+/// The What's New Liquid Glass modal: a card in the middle of the window, over a dimmed page, closed with OK.
 struct WhatsNewCard: View {
-    static let width: CGFloat = 520
+    static let width: CGFloat = 540
     /// Kept clear above and below it in the window.
     static let margin: CGFloat = 40
     private static let padding: CGFloat = 24
@@ -92,30 +92,50 @@ struct WhatsNewCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 StudioBrandMark(size: Self.iconSize)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("What's New").font(.system(size: 20, weight: .semibold)).foregroundStyle(StudioPalette.textPrimary)
-                    Text("Sonic Studio \(AppUpdater.currentVersion)").font(.system(size: 12.5)).foregroundStyle(StudioPalette.textSecondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("What's New")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(StudioPalette.textPrimary)
+                    HStack(spacing: 8) {
+                        Text("Sonic Studio")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(StudioPalette.textSecondary)
+                        StudioBadge(
+                            text: "v\(AppUpdater.currentVersion)",
+                            tint: StudioPalette.coral.opacity(0.18),
+                            foreground: StudioPalette.amber,
+                            border: StudioPalette.hairlineAccent
+                        )
+                    }
                 }
+                Spacer()
             }
             .padding(Self.padding)
+
+            PanelRule()
+
             ViewThatFits(in: .vertical) {
                 notes
                 ScrollView(.vertical) { notes }.scrollIndicators(.visible)
             }
-            Rectangle().fill(StudioPalette.hairline).frame(height: 1)
-            HStack {
-                Button("All changes") { SonicLinks.open(SonicLinks.changes) }
-                    .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-                Spacer()
-                Button("OK") { model.dismissWhatsNew() }
-                    .buttonStyle(StudioPrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
+
+            PanelRule()
+
+            StudioGlassContainer(spacing: 10) {
+                HStack {
+                    Button("All changes") { SonicLinks.open(SonicLinks.changes) }
+                        .buttonStyle(StudioGlassButtonStyle(compact: true))
+                    Spacer()
+                    Button("OK") { model.dismissWhatsNew() }
+                        .buttonStyle(StudioPrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
             }
             .padding(.horizontal, Self.padding)
             .padding(.vertical, 16)
         }
         .frame(width: Self.width)
-        .studioCard(cornerRadius: 22, fill: StudioPalette.rail, stroke: StudioPalette.hairlineStrong)
+        .studioGlassCard(cornerRadius: 22, tone: .elevated, stroke: StudioPalette.hairlineStrong)
         .shadow(color: .black.opacity(0.55), radius: 40, y: 18)
         .frame(maxHeight: maxHeight)
         .accessibilityElement(children: .contain)
@@ -125,24 +145,35 @@ struct WhatsNewCard: View {
     private var notes: some View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(model.whatsNew, id: \.version) { release in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     // The running version is in the header; earlier ones are named over their notes.
                     if release.version != AppUpdater.currentVersion || model.whatsNew.count > 1 {
-                        Text("Sonic \(release.version)").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+                        Text("SONIC \(release.version)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.9)
+                            .foregroundStyle(StudioPalette.amber)
                     }
-                    ForEach(release.items.indices, id: \.self) { index in note(release.items[index]) }
+                    ForEach(release.items.indices, id: \.self) { index in
+                        note(release.items[index])
+                    }
                 }
             }
         }
-        .padding(.horizontal, Self.padding)
-        .padding(.bottom, Self.padding)
+        .padding(Self.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func note(_ item: ReleaseNotes.Item) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("•").font(.system(size: 14)).foregroundStyle(.white.opacity(0.5)).accessibilityHidden(true)
-            Text(Self.styled(item.text)).font(.system(size: 14)).foregroundStyle(.white.opacity(0.88))
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Circle()
+                .fill(item.indented ? StudioPalette.textTertiary : StudioPalette.amber)
+                .frame(width: item.indented ? 4 : 5, height: item.indented ? 4 : 5)
+                .offset(y: -2)
+                .accessibilityHidden(true)
+            Text(Self.styled(item.text))
+                .font(.system(size: 13.5))
+                .foregroundStyle(StudioPalette.textPrimary.opacity(0.90))
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.leading, item.indented ? 16 : 0)

@@ -104,6 +104,18 @@ final class ArtworkColorSync: ObservableObject {
     private var loadedBackdropTrack: Track?
     private var loadingTrack: Track?
     private var accent: NSColor?
+    private struct CachedArtwork {
+        let accent: NSColor?
+        let palette: [NSColor]?
+        let blurred: NSImage?
+        let raw: NSImage?
+        let luminance: Double
+        let includedBackdrop: Bool
+    }
+    private var artworkCache: [Track: CachedArtwork] = [:]
+    private var artworkOrder: [Track] = []
+    private static let maxArtworkCache = 8
+    private var prefetchingTrack: Track?
 
     private static let blurContextOptions: [CIContextOption: Any] = [.cacheIntermediates: false, .useSoftwareRenderer: true]
     private static let artworkSession: URLSession = {
@@ -124,10 +136,15 @@ final class ArtworkColorSync: ObservableObject {
         self.monitor = monitor
         self.settings = settings
         monitor.$track.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }.store(in: &observers)
+        monitor.$nextTrack.receive(on: DispatchQueue.main).sink { [weak self] upcoming in
+            guard let upcoming else { return }
+            self?.prefetch(track: upcoming.track, artwork: upcoming.artwork)
+        }.store(in: &observers)
         Publishers.MergeMany([
             settings.$autoSyncColors.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
             settings.$style.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
             settings.$albumBackdrop.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+            settings.$showWhenUnlocked.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
             settings.$ambientFullscreen.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
             settings.$extraTrackBadge.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
             settings.$extraTrackToast.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
@@ -140,13 +157,16 @@ final class ArtworkColorSync: ObservableObject {
         settings.autoSyncColors
             || settings.style.usesArtworkPalette
             || settings.albumBackdrop
-            || settings.ambientFullscreen
+            || (settings.showWhenUnlocked && settings.ambientFullscreen)
             || settings.extraTrackBadge
             || settings.extraTrackToast
     }
 
     private var wantsBackdropImages: Bool {
-        settings.albumBackdrop || settings.ambientFullscreen || settings.extraTrackBadge || settings.extraTrackToast
+        settings.albumBackdrop
+            || (settings.showWhenUnlocked && settings.ambientFullscreen)
+            || settings.extraTrackBadge
+            || settings.extraTrackToast
     }
 
     private func sync() {
@@ -161,8 +181,23 @@ final class ArtworkColorSync: ObservableObject {
             return
         }
         let wantBackdrop = wantsBackdropImages
+        // Instant frame-0 swap when the track's artwork is already cached/prefetched.
+        if let cached = artworkCache[track], (!wantBackdrop || cached.includedBackdrop) {
+            loadedTrack = track
+            accent = cached.accent
+            palette = cached.palette
+            backdropLuminance = cached.luminance
+            if wantBackdrop {
+                loadedBackdropTrack = track
+                rawBackdrop = cached.raw
+                blurredBackdrop = cached.blurred ?? cached.raw
+                backdropTrack = cached.raw != nil ? track : nil
+            }
+            applyAccent()
+            return
+        }
         // Keep the current track's cover cached when toggled off so the lock-screen button keeps showing it,
-        // but clear stale artwork if the track changes while Album Cover Backdrop is off.
+        // and keep the outgoing cover visible until the new track's cover finishes decoding (zero blank flash).
         if !wantBackdrop && backdropTrack != track {
             if blurredBackdrop != nil { blurredBackdrop = nil }
             if rawBackdrop != nil { rawBackdrop = nil }
@@ -172,7 +207,6 @@ final class ArtworkColorSync: ObservableObject {
         let colorsReady = loadedTrack == track
         let backdropReady = !wantBackdrop || loadedBackdropTrack == track
         if colorsReady && backdropReady { return applyAccent() }
-        if !colorsReady && palette != nil { palette = nil }
         guard isNeeded, loadingTrack != track, let player = monitor.player else { return }
         loadingTrack = track
         let probe = monitor.probe
@@ -190,10 +224,60 @@ final class ArtworkColorSync: ObservableObject {
         }
     }
 
+    /// Pre-decodes and blurs the upcoming track's album cover in the background so transitions have zero delay.
+    func prefetch(track: Track, artwork: Artwork?) {
+        guard isNeeded, let artwork else { return }
+        let wantBackdrop = wantsBackdropImages
+        if let cached = artworkCache[track], (!wantBackdrop || cached.includedBackdrop) { return }
+        guard prefetchingTrack != track else { return }
+        prefetchingTrack = track
+        Task.detached(priority: .utility) { [weak self] in
+            let processed = await Self.processArtwork(artwork, wantBackdrop: wantBackdrop)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if self.prefetchingTrack == track { self.prefetchingTrack = nil }
+                let rawImage = processed.rawBackdrop.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+                let blurImage = processed.backdrop.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) } ?? rawImage
+                self.remember(CachedArtwork(
+                    accent: processed.accent,
+                    palette: processed.palette,
+                    blurred: blurImage,
+                    raw: rawImage,
+                    luminance: processed.luminance,
+                    includedBackdrop: wantBackdrop
+                ), for: track)
+                log("album art: prefetched next track \(track.artist) — \(track.title)")
+                if self.monitor.track == track {
+                    self.sync()
+                }
+            }
+        }
+    }
+
+    private func remember(_ entry: CachedArtwork, for track: Track) {
+        artworkCache[track] = entry
+        artworkOrder.removeAll { $0 == track }
+        artworkOrder.append(track)
+        while artworkOrder.count > Self.maxArtworkCache {
+            let evicted = artworkOrder.removeFirst()
+            artworkCache[evicted] = nil
+        }
+    }
+
     private func finish(_ track: Track, accent: NSColor?, palette: [NSColor]?,
                         backdrop: CGImage?, rawBackdrop: CGImage?, luminance: Double, includedBackdrop: Bool) {
         if loadingTrack == track { loadingTrack = nil }
-        // Ignore a result that arrives after the track changed.
+        let rawImage = rawBackdrop.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+        let blurImage = backdrop.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) } ?? rawImage
+        remember(CachedArtwork(
+            accent: accent,
+            palette: palette,
+            blurred: blurImage,
+            raw: rawImage,
+            luminance: luminance,
+            includedBackdrop: includedBackdrop
+        ), for: track)
+        // Ignore a result that arrives after the track changed (already cached for instant replay).
         guard monitor.track == track else { return }
         loadedTrack = track
         self.accent = accent
@@ -201,14 +285,9 @@ final class ArtworkColorSync: ObservableObject {
         self.backdropLuminance = luminance
         if includedBackdrop && wantsBackdropImages {
             loadedBackdropTrack = track
-            if let raw = rawBackdrop {
-                let rawImage = NSImage(cgImage: raw, size: NSSize(width: raw.width, height: raw.height))
+            if let rawImage {
                 self.rawBackdrop = rawImage
-                if let backdrop {
-                    blurredBackdrop = NSImage(cgImage: backdrop, size: NSSize(width: backdrop.width, height: backdrop.height))
-                } else {
-                    blurredBackdrop = rawImage
-                }
+                self.blurredBackdrop = blurImage
                 backdropTrack = track
             } else {
                 blurredBackdrop = nil

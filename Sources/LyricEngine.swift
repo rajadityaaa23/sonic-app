@@ -16,12 +16,48 @@ final class LyricEngine: ObservableObject {
     private let settings: AppSettings
     private let provider = LyricsProvider()
     private var trackObserver: AnyCancellable?
+    private var nextTrackObserver: AnyCancellable?
     private var fetchTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
+    private var memoryCache: [Track: TimedLyrics] = [:]
+    private var memoryOrder: [Track] = []
+    private static let maxMemoryCache = 8
 
     init(monitor: NowPlayingMonitor, settings: AppSettings) {
         self.monitor = monitor
         self.settings = settings
         trackObserver = monitor.$track.removeDuplicates().sink { [weak self] in self?.load($0) }
+        nextTrackObserver = monitor.$nextTrack.sink { [weak self] upcoming in
+            guard let upcoming else { return }
+            self?.prefetchNext(upcoming.track)
+        }
+    }
+
+    /// Seeks the active player to `seconds` and immediately updates the playback anchor.
+    func seek(to seconds: Double) {
+        monitor.seek(to: seconds)
+    }
+
+    /// Pre-loads the next song's lyrics into memory and disk cache so song switches show lyrics with zero delay.
+    func prefetchNext(_ track: Track) {
+        if memoryCache[track] != nil { return }
+        prefetchTask?.cancel()
+        prefetchTask = Task { @MainActor [weak self, provider] in
+            guard let found = await provider.prefetch(for: track), !Task.isCancelled, let self else { return }
+            WordVisuals.shared.prepare(words: found.words.map(\.text))
+            self.remember(found, for: track)
+            log("lyrics: prefetched next track \(track.artist) — \(track.title) (\(found.words.count) words)")
+        }
+    }
+
+    private func remember(_ found: TimedLyrics, for track: Track) {
+        memoryCache[track] = found
+        memoryOrder.removeAll { $0 == track }
+        memoryOrder.append(track)
+        while memoryOrder.count > Self.maxMemoryCache {
+            let evicted = memoryOrder.removeFirst()
+            memoryCache[evicted] = nil
+        }
     }
 
     /// Song position for a frame drawn at `date`: the display lead, the user's standing sync offset,
@@ -52,21 +88,38 @@ final class LyricEngine: ObservableObject {
 
     private func load(_ track: Track?) {
         fetchTask?.cancel()
-        lyrics = nil
-        isFetching = track != nil
-        guard let track else { return }
+        guard let track else {
+            lyrics = nil
+            isFetching = false
+            return
+        }
         // The nudge belongs to one song: restore saved per-track timing when enabled, otherwise reset to 0.
         if delayedTrack != track {
             delayedTrack = track
             let saved = settings.extraPerTrackSync ? settings.perTrackSyncOffset(for: track) : 0
             if lyricDelay != saved { lyricDelay = saved }
         }
+        // Instant swap if this song was already prefetched or played recently.
+        if let cached = memoryCache[track] {
+            lyrics = cached
+            isFetching = false
+            return
+        }
+        lyrics = nil
+        isFetching = true
         fetchTask = Task { @MainActor [weak self, provider] in
-            let found = await provider.lyrics(for: track)
+            let raw = await provider.lyrics(for: track)
             // The track may have changed while the request was in flight.
             guard !Task.isCancelled, let self else { return }
-            if let found { WordVisuals.shared.prepare(words: found.words.map(\.text)) }
-            self.lyrics = found
+            if let raw {
+                let (aligned, summary) = LyricsParsing.autoAlign(raw, to: track)
+                log("auto-sync: \(summary)")
+                WordVisuals.shared.prepare(words: aligned.words.map(\.text))
+                self.remember(aligned, for: track)
+                self.lyrics = aligned
+            } else {
+                self.lyrics = nil
+            }
             self.isFetching = false
         }
     }

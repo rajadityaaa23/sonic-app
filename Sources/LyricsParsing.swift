@@ -67,18 +67,32 @@ enum LyricsParsing {
         return clean(numbered(lines))
     }
 
-    // MARK: Line-level (LRC): [mm:ss.xx]text, possibly several time tags per line
+    // MARK: Line-level (LRC): [mm:ss.xx]text, possibly several time tags per line, plus [offset:+/-ms]
+
+    /// Extracts an LRC `[offset:+/-ms]` header in seconds (positive shifts lyrics earlier, matching LRC spec).
+    static func parseLRCOffset(_ text: String) -> Double {
+        let pattern = #/\[\s*offset\s*:\s*([+-]?[0-9]+)\s*\]/#
+        for raw in text.split(whereSeparator: \.isNewline) {
+            if let match = raw.trimmingCharacters(in: .whitespaces).prefixMatch(of: pattern),
+               let ms = Double(match.1) {
+                // Clamp absurd header values to ±30s so malformed tags never ruin a song.
+                return min(30.0, max(-30.0, ms / 1000.0))
+            }
+        }
+        return 0.0
+    }
 
     static func parseLineLevel(_ text: String) -> [(time: Double, text: String)] {
         // [0-9], not \d: \d also matches full-width and other Unicode digits, which Double() cannot read.
         let tag = #/\[([0-9]+):([0-9]+)(?:[.:]([0-9]+))?\]/#
         let inlineWordTag = #/<[0-9]+:[0-9]+(?:[.:][0-9]+)?>/#
+        let offsetSeconds = parseLRCOffset(text)
         let entries: [(time: Double, text: String)] = text.split(whereSeparator: \.isNewline).flatMap { raw -> [(time: Double, text: String)] in
             var rest = Substring(raw.trimmingCharacters(in: .whitespaces))
             var times: [Double] = []
             while let match = rest.prefixMatch(of: tag) {
                 if let minutes = Double(match.1), let seconds = Double("\(match.2).\(match.3 ?? "0")") {
-                    times.append(minutes * 60 + seconds)
+                    times.append(max(0.0, minutes * 60 + seconds - offsetSeconds))
                 }
                 rest = rest[match.range.upperBound...]
             }
@@ -86,6 +100,94 @@ enum LyricsParsing {
             return lyric.isEmpty || isCredit(lyric) ? [] : times.map { ($0, lyric) }
         }
         return entries.enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
+    }
+
+    /// Parses enhanced LRC lines containing inline `<mm:ss.xx>word` timestamps when present.
+    static func parseEnhancedLRC(_ text: String) -> [TimedWord]? {
+        let lineTag = #/^\[([0-9]+):([0-9]+)(?:[.:]([0-9]+))?\]/#
+        let wordTag = #/<([0-9]+):([0-9]+)(?:[.:]([0-9]+))?>/#
+        let offsetSeconds = parseLRCOffset(text)
+        var parsedLines: [[TimedWord]] = []
+        var sawInlineTag = false
+
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let trimmed = Substring(raw.trimmingCharacters(in: .whitespaces))
+            guard let lineMatch = trimmed.prefixMatch(of: lineTag),
+                  let lm = Double(lineMatch.1),
+                  let ls = Double("\(lineMatch.2).\(lineMatch.3 ?? "0")") else { continue }
+            let body = trimmed[lineMatch.range.upperBound...]
+            let matches = body.matches(of: wordTag)
+            guard !matches.isEmpty else { continue }
+            sawInlineTag = true
+            let lineStart = max(0.0, lm * 60 + ls - offsetSeconds)
+            var words: [TimedWord] = []
+            for idx in matches.indices {
+                guard let wm = Double(matches[idx].1),
+                      let ws = Double("\(matches[idx].2).\(matches[idx].3 ?? "0")") else { continue }
+                let start = max(0.0, wm * 60 + ws - offsetSeconds)
+                let endIndex = idx + 1 < matches.count ? matches[idx + 1].range.lowerBound : body.endIndex
+                let token = body[matches[idx].range.upperBound..<endIndex].trimmingCharacters(in: .whitespaces)
+                guard !token.isEmpty else { continue }
+                let nextStart: Double
+                if idx + 1 < matches.count,
+                   let nm = Double(matches[idx + 1].1),
+                   let ns = Double("\(matches[idx + 1].2).\(matches[idx + 1].3 ?? "0")") {
+                    nextStart = max(start + 0.06, nm * 60 + ns - offsetSeconds)
+                } else {
+                    nextStart = start + max(0.25, Double(token.count) * 0.09)
+                }
+                words.append(TimedWord(text: token, start: max(lineStart, start), end: nextStart, line: 0))
+            }
+            if !words.isEmpty && !isCredit(words.map(\.text).joined(separator: " ")) {
+                parsedLines.append(words)
+            }
+        }
+        guard sawInlineTag, !parsedLines.isEmpty else { return nil }
+        let cleaned = clean(numbered(parsedLines))
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Automatically checks loaded lyrics against the playing track and repairs common sync issues:
+    /// - non-monotonic / overlapping / zero-length word timestamps
+    /// - lyrics shifted past `track.duration` or starting before `0.0`
+    static func autoAlign(_ lyrics: TimedLyrics, to track: Track) -> (lyrics: TimedLyrics, summary: String) {
+        guard !lyrics.words.isEmpty else { return (lyrics, "empty") }
+        var repairedOverlaps = 0
+        var clampedToDuration = false
+
+        var fixed = lyrics.words.map { w -> TimedWord in
+            let start = max(0.0, w.start)
+            let end = max(start + 0.05, w.end)
+            if end != w.end || start != w.start { repairedOverlaps += 1 }
+            return TimedWord(text: w.text, start: start, end: end, line: w.line)
+        }
+
+        // Ensure strictly non-decreasing starts within each line so word-by-word highlight never jumps backward.
+        for i in 1..<fixed.count {
+            if fixed[i].line == fixed[i - 1].line && fixed[i].start < fixed[i - 1].start + 0.02 {
+                let newStart = fixed[i - 1].start + 0.02
+                fixed[i] = TimedWord(text: fixed[i].text, start: newStart, end: max(newStart + 0.05, fixed[i].end), line: fixed[i].line)
+                repairedOverlaps += 1
+            }
+        }
+
+        // If the last lyric finishes well past the track duration, scale gently down only when it's a clear drift.
+        if track.duration > 10.0, let firstStart = fixed.first?.start, let lastEnd = fixed.last?.end, lastEnd > track.duration + 1.5 {
+            let excess = lastEnd - track.duration
+            if excess <= 20.0 {
+                let shift = min(firstStart, excess)
+                fixed = fixed.map { TimedWord(text: $0.text, start: max(0.0, $0.start - shift), end: max(0.05, $0.end - shift), line: $0.line) }
+                clampedToDuration = true
+            }
+        }
+
+        let first = fixed.first?.start ?? 0
+        let last = fixed.last?.end ?? 0
+        var notes: [String] = []
+        if repairedOverlaps > 0 { notes.append("repaired \(repairedOverlaps) word timings") }
+        if clampedToDuration { notes.append("shifted to fit duration") }
+        let noteText = notes.isEmpty ? "ok" : notes.joined(separator: ", ")
+        return (TimedLyrics(tier: lyrics.tier, words: fixed), String(format: "%@ (span %.1f–%.1fs / %.1fs)", noteText, first, last, track.duration))
     }
 
     /// Spreads word times across each line by letter count, capped so a line before a long gap does not crawl.
