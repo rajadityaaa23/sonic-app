@@ -1,6 +1,34 @@
 import AppKit
 import Combine
 
+enum LyricFlowDirection: String, CaseIterable, Identifiable {
+    case forwardToBackward = "Forward to Backward"
+    case backwardToForward = "Backward to Forward"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .forwardToBackward: return "Fwd → Back"
+        case .backwardToForward: return "Back → Fwd"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .forwardToBackward: return "Lyrics pull back toward the horizon"
+        case .backwardToForward: return "Lyrics glide forward toward you"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .forwardToBackward: return "arrow.down.forward.and.arrow.up.backward"
+        case .backwardToForward: return "arrow.up.backward.and.arrow.down.forward"
+        }
+    }
+}
+
 enum LyricFont: String, CaseIterable {
     case sfPro = "SF Pro"
     case sfRounded = "SF Rounded"
@@ -70,6 +98,7 @@ final class AppSettings: ObservableObject {
 
     private enum Key {
         static let style = "lyricStyle", font = "lyricFont", textScale = "textScale", syncOffset = "syncOffset"
+        static let lyricFlowDirection = "lyricFlowDirection"
         static let autoSyncColors = "autoSyncColors", keepScreenAwake = "keepScreenAwake"
         static let showWhenUnlocked = "showWhenUnlocked", albumBackdrop = "albumBackdrop", disabledDisplays = "disabledDisplays"
         static let ambientFullscreen = "ambientFullscreen"
@@ -86,6 +115,12 @@ final class AppSettings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     @Published var style: LyricStyle { didSet { defaults.set(style.rawValue, forKey: Key.style); log("style → \(style.rawValue)") } }
+    @Published var lyricFlowDirection: LyricFlowDirection {
+        didSet {
+            defaults.set(lyricFlowDirection.rawValue, forKey: Key.lyricFlowDirection)
+            log("lyricFlow → \(lyricFlowDirection.rawValue)")
+        }
+    }
     @Published var font: LyricFont { didSet { defaults.set(font.rawValue, forKey: Key.font); log("font → \(font.rawValue)") } }
     @Published var textScale: Double { didSet { defaults.set(textScale, forKey: Key.textScale) } }
     @Published var syncOffset: Double { didSet { defaults.set(syncOffset, forKey: Key.syncOffset) } }
@@ -163,6 +198,7 @@ final class AppSettings: ObservableObject {
             (defaults.object(forKey: key) as? Double).map { min(max($0, range.lowerBound), range.upperBound) } ?? fallback
         }
         style = defaults.string(forKey: Key.style).flatMap(LyricStyle.init(rawValue:)) ?? LyricStyle.allCases[0]
+        lyricFlowDirection = defaults.string(forKey: Key.lyricFlowDirection).flatMap(LyricFlowDirection.init(rawValue:)) ?? .backwardToForward
         font = defaults.string(forKey: Key.font).flatMap(LyricFont.init(rawValue:)) ?? .sfPro
         textScale = clamped(Key.textScale, Self.textScaleRange, default: 1)
         syncOffset = clamped(Key.syncOffset, Self.syncOffsetRange, default: 0)

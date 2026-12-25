@@ -3,7 +3,9 @@
 use std::env;
 
 fn main() {
-    if env::args().any(|arg| arg == "--self-check") {
+    let args: Vec<String> = env::args().collect();
+
+    if args.iter().any(|arg| arg == "--self-check") {
         match sonic_windows::run_self_check() {
             Ok(()) => {
                 println!("sonic-windows self-check passed");
@@ -14,6 +16,34 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+
+    if let Some(idx) = args.iter().position(|arg| arg == "--render-preview") {
+        let Some(mode_arg) = args.get(idx + 1) else {
+            eprintln!("usage: sonic --render-preview <nowplaying|ambient> <output.png> [seconds]");
+            std::process::exit(2);
+        };
+        let Some(mode) = sonic_windows::preview::PreviewMode::parse(mode_arg) else {
+            eprintln!("unknown preview mode '{mode_arg}'; expected 'nowplaying' or 'ambient'");
+            std::process::exit(2);
+        };
+        let Some(out_path) = args.get(idx + 2) else {
+            eprintln!("usage: sonic --render-preview <nowplaying|ambient> <output.png> [seconds]");
+            std::process::exit(2);
+        };
+        let seconds = args
+            .get(idx + 3)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(1.25);
+
+        let (w, h, rgba) = sonic_windows::preview::render_preview_rgba(mode, seconds);
+        if let Err(err) = sonic_windows::preview::write_rgba_png(out_path, w, h, &rgba) {
+            eprintln!("failed to write preview PNG: {err}");
+            std::process::exit(1);
+        }
+        println!("rendered {mode_arg} preview ({w}x{h} @ {seconds:.2}s) -> {out_path}");
+        return;
     }
 
     #[cfg(windows)]

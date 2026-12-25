@@ -7,13 +7,13 @@ https://github.com/rajadityaaa23/sonic-app/releases/latest
 
 | Platform | Download File | Description |
 | :--- | :--- | :--- |
-| **macOS 15+ (Apple Silicon)** | `Sonic-<version>.dmg` | Drag-and-drop macOS installer disk image |
+| **macOS 15+ (Universal: Apple Silicon & Intel)** | `Sonic-<version>.dmg` | Drag-and-drop macOS installer disk image |
 | **Windows 10/11 (x64)** | `Sonic-Windows-x64.exe` | Standalone native Rust + Win32 + Direct2D executable |
 | **Both Devices (Guide Archive)** | `Sonic-Install-Guide.zip` | This installation guide for both macOS and Windows |
 
 ---
 
-## 1. Install on macOS (macOS 15+ / Apple Silicon)
+## 1. Install on macOS (macOS 15+ / Universal: Apple Silicon & Intel)
 
 ### Steps
 
@@ -24,7 +24,7 @@ https://github.com/rajadityaaa23/sonic-app/releases/latest
 
 ### First-Launch Gatekeeper Notice (Important)
 
-Because this community build is ad-hoc signed rather than notarized with a paid Apple Developer certificate, macOS may say:
+Because this community build is self-signed (not notarized with a paid Apple Developer certificate), macOS may say:
 
 > *"Sonic" cannot be opened because Apple cannot check it for malicious software.*
 

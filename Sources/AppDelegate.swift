@@ -380,6 +380,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             all.indentationLevel = 1
             items.append(all)
         }
+        let flowItem = NSMenuItem(title: "Lyrics Flow", action: nil, keyEquivalent: "")
+        let flowMenu = NSMenu()
+        for direction in LyricFlowDirection.allCases {
+            let choice = item(direction.rawValue, #selector(pickFlowDirection(_:)), represented: direction.rawValue)
+            choice.state = direction == settings.lyricFlowDirection ? .on : .off
+            flowMenu.addItem(choice)
+        }
+        flowItem.submenu = flowMenu
+        items.append(flowItem)
         items.forEach { $0.tag = Tag.style }
         return items
     }
@@ -428,6 +437,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pickStyle(_ sender: NSMenuItem) {
         (sender.representedObject as? String).flatMap(LyricStyle.init(rawValue:)).map { settings.style = $0 }
+    }
+
+    @objc private func pickFlowDirection(_ sender: NSMenuItem) {
+        (sender.representedObject as? String).flatMap(LyricFlowDirection.init(rawValue:)).map { settings.lyricFlowDirection = $0 }
     }
 
     /// A keyboard shortcut from Settings. Hiding flips the same switch as the menu, so both always agree.

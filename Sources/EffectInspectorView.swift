@@ -193,6 +193,49 @@ struct EffectInspectorView: View {
                     .tint(StudioPalette.coral)
             }
 
+            // Lyrics flow direction (Forward -> Backward or Backward -> Forward)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Lyrics Flow")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(StudioPalette.textPrimary)
+
+                HStack(spacing: 4) {
+                    ForEach(LyricFlowDirection.allCases) { direction in
+                        let selected = settings.lyricFlowDirection == direction
+                        Button {
+                            settings.lyricFlowDirection = direction
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: direction.symbol)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(direction.shortLabel)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(selected ? StudioPalette.textPrimary : StudioPalette.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                            .background(
+                                selected ? StudioPalette.elevated : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(selected ? StudioPalette.hairlineAccent : .clear, lineWidth: 1)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help(direction.subtitle)
+                        .accessibilityLabel(direction.rawValue)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(2)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(StudioPalette.hairline, lineWidth: 1))
+            }
+
             // Contextual Map controls
             if style == .map {
                 HStack(spacing: 8) {

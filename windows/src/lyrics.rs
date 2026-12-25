@@ -853,8 +853,12 @@ fn winhttp_get_lrclib(path_and_query: &str) -> Option<(u32, String)> {
     };
 
     unsafe {
+        let ua = to_wide_null(&format!(
+            "Sonic/{} (https://github.com/rajadityaaa23/sonic-app)",
+            env!("CARGO_PKG_VERSION")
+        ));
         let session = WinHttpOpen(
-            w!("Sonic/0.5.0 (https://github.com/rajadityaaa23/sonic-app)"),
+            PCWSTR(ua.as_ptr()),
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),

@@ -47,6 +47,8 @@ pub struct MediaSnapshot {
     pub artwork_changed: bool,
     /// Pre-blurred, premultiplied BGRA8 buffer: `(width, height, bgra_bytes)`.
     pub artwork_bgra: Option<(usize, usize, Vec<u8>)>,
+    /// Downscaled sharp (<= 256px), premultiplied BGRA8 buffer for water liquid-lens refraction.
+    pub sharp_artwork_bgra: Option<(usize, usize, Vec<u8>)>,
     pub lyrics_update: LyricsUpdate,
 }
 
@@ -96,6 +98,7 @@ pub fn push_coalesced_snapshot(
         if !incoming.artwork_changed && dropped.artwork_changed {
             incoming.artwork_changed = true;
             incoming.artwork_bgra = dropped.artwork_bgra;
+            incoming.sharp_artwork_bgra = dropped.sharp_artwork_bgra;
         }
         if matches!(incoming.lyrics_update, LyricsUpdate::Unchanged)
             && !matches!(dropped.lyrics_update, LyricsUpdate::Unchanged)
@@ -315,9 +318,13 @@ pub mod smtc {
                         last_track_key = track_key.clone();
 
                         // Decode thumbnail off the UI thread; missing/failed artwork is non-fatal.
-                        let artwork_bgra = thumb_ref
+                        let decoded_art = thumb_ref
                             .and_then(|r| read_thumbnail_bytes(&r))
                             .and_then(|bytes| decode_and_blur_artwork(&bytes, blur_radius));
+                        let (artwork_bgra, sharp_artwork_bgra) = match decoded_art {
+                            Some((blur, sharp)) => (Some(blur), Some(sharp)),
+                            None => (None, None),
+                        };
 
                         // Push track + artwork immediately so the overlay updates before HTTPS returns.
                         push_snapshot(
@@ -328,6 +335,7 @@ pub mod smtc {
                                 track: Some(track.clone()),
                                 artwork_changed: true,
                                 artwork_bgra,
+                                sharp_artwork_bgra,
                                 lyrics_update: LyricsUpdate::Unchanged,
                             },
                         );
@@ -357,6 +365,7 @@ pub mod smtc {
                                 track: Some(track),
                                 artwork_changed: false,
                                 artwork_bgra: None,
+                                sharp_artwork_bgra: None,
                                 lyrics_update,
                             },
                         );
@@ -369,6 +378,7 @@ pub mod smtc {
                                 track: Some(track),
                                 artwork_changed: false,
                                 artwork_bgra: None,
+                                sharp_artwork_bgra: None,
                                 lyrics_update: LyricsUpdate::Unchanged,
                             },
                         );
@@ -386,6 +396,7 @@ pub mod smtc {
                                 track: None,
                                 artwork_changed: true,
                                 artwork_bgra: None,
+                                sharp_artwork_bgra: None,
                                 lyrics_update: LyricsUpdate::NoneFound,
                             },
                         );
@@ -554,7 +565,7 @@ pub mod smtc {
     fn decode_and_blur_artwork(
         encoded_bytes: &[u8],
         blur_radius: usize,
-    ) -> Option<(usize, usize, Vec<u8>)> {
+    ) -> Option<((usize, usize, Vec<u8>), (usize, usize, Vec<u8>))> {
         unsafe {
             let factory: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -590,15 +601,25 @@ pub mod smtc {
             let mut rgba = vec![0u8; total];
             converter.CopyPixels(core::ptr::null(), stride, &mut rgba).ok()?;
 
-            let backdrop = backdrop::make_blurred_backdrop(
+            let blurred = backdrop::make_blurred_backdrop(
                 &rgba,
                 width as usize,
                 height as usize,
                 backdrop::MAX_DIMENSION,
                 blur_radius,
             )?;
-            let bgra = backdrop.to_premultiplied_bgra();
-            Some((backdrop.width, backdrop.height, bgra))
+            let sharp = backdrop::make_sharp_backdrop(
+                &rgba,
+                width as usize,
+                height as usize,
+                backdrop::MAX_DIMENSION,
+            )?;
+            let blur_bgra = blurred.to_premultiplied_bgra();
+            let sharp_bgra = sharp.to_premultiplied_bgra();
+            Some((
+                (blurred.width, blurred.height, blur_bgra),
+                (sharp.width, sharp.height, sharp_bgra),
+            ))
         }
     }
 }
@@ -647,6 +668,7 @@ mod tests {
                 track: Some(track.clone()),
                 artwork_changed: true,
                 artwork_bgra: Some((1, 1, vec![1, 2, 3, 255])),
+                sharp_artwork_bgra: Some((1, 1, vec![4, 5, 6, 255])),
                 lyrics_update: LyricsUpdate::Unchanged,
             },
         );
@@ -657,6 +679,7 @@ mod tests {
                 track: Some(track.clone()),
                 artwork_changed: false,
                 artwork_bgra: None,
+                sharp_artwork_bgra: None,
                 lyrics_update: LyricsUpdate::Loaded(vec![LyricLine {
                     start_secs: 0.0,
                     end_secs: 2.0,
@@ -673,6 +696,7 @@ mod tests {
                 track: Some(track.clone()),
                 artwork_changed: false,
                 artwork_bgra: None,
+                sharp_artwork_bgra: None,
                 lyrics_update: LyricsUpdate::Unchanged,
             },
         );
@@ -681,6 +705,7 @@ mod tests {
         let merged = q.back().unwrap();
         assert!(merged.artwork_changed);
         assert_eq!(merged.artwork_bgra.as_ref().unwrap().2, vec![1, 2, 3, 255]);
+        assert_eq!(merged.sharp_artwork_bgra.as_ref().unwrap().2, vec![4, 5, 6, 255]);
 
         // Another periodic tick preserves Loaded lyrics from front.
         push_coalesced_snapshot(
@@ -690,6 +715,7 @@ mod tests {
                 track: Some(track),
                 artwork_changed: false,
                 artwork_bgra: None,
+                sharp_artwork_bgra: None,
                 lyrics_update: LyricsUpdate::Unchanged,
             },
         );
@@ -707,6 +733,7 @@ mod tests {
                 track: Some(sample_track("Old", "A", 0.0, 100.0, true)),
                 artwork_changed: true,
                 artwork_bgra: Some((1, 1, vec![9, 9, 9, 255])),
+                sharp_artwork_bgra: Some((1, 1, vec![8, 8, 8, 255])),
                 lyrics_update: LyricsUpdate::Loaded(vec![]),
             },
         );
@@ -717,11 +744,13 @@ mod tests {
                 track: Some(sample_track("New", "B", 0.0, 100.0, true)),
                 artwork_changed: false,
                 artwork_bgra: None,
+                sharp_artwork_bgra: None,
                 lyrics_update: LyricsUpdate::Unchanged,
             },
         );
         let back = q.back().unwrap();
         assert!(!back.artwork_changed);
+        assert!(back.sharp_artwork_bgra.is_none());
         assert!(matches!(back.lyrics_update, LyricsUpdate::Unchanged));
     }
 }

@@ -111,6 +111,7 @@ enum AeroplaneFlowModel {
         scale: Double,
         font: NSFont? = nil,
         reduceMotion: Bool = false,
+        flowDirection: LyricFlowDirection = .backwardToForward,
         hasBadge: ((String) -> Bool)? = nil
     ) -> [FlowWordState] {
         let words = chronologicalWords(lyrics.words)
@@ -124,11 +125,19 @@ enum AeroplaneFlowModel {
         let meanDuration = durations.reduce(0, +) / Double(max(1, durations.count))
 
         var candidates: [(index: Int, depth: Double)] = []
-        let minIndex = max(0, Int(floor(cursor + minDepth)) - 1)
-        let maxIndex = min(words.count - 1, Int(ceil(cursor + maxDepth)) + 1)
+        let minIndex: Int
+        let maxIndex: Int
+        if flowDirection == .forwardToBackward {
+            minIndex = max(0, Int(floor(cursor - maxDepth)) - 1)
+            maxIndex = min(words.count - 1, Int(ceil(cursor - minDepth)) + 1)
+        } else {
+            minIndex = max(0, Int(floor(cursor + minDepth)) - 1)
+            maxIndex = min(words.count - 1, Int(ceil(cursor + maxDepth)) + 1)
+        }
         if minIndex <= maxIndex {
             for idx in minIndex...maxIndex {
-                let d = Double(idx) - cursor
+                let rawDepth = Double(idx) - cursor
+                let d = flowDirection == .forwardToBackward ? -rawDepth : rawDepth
                 if d >= minDepth && d <= maxDepth {
                     candidates.append((idx, d))
                 }
@@ -337,6 +346,7 @@ struct AeroplaneStyle: View {
             scale: context.scale,
             font: referenceFont,
             reduceMotion: reduceMotion,
+            flowDirection: context.settings.lyricFlowDirection,
             hasBadge: { Self.hasBadge(for: $0) }
         )
 

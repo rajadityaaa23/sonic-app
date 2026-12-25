@@ -379,6 +379,80 @@ func runSelfCheck() {
           && PlayerProbe.validatedYouTubeArtworkURL("http://i.ytimg.com/vi/abc/hqdefault.jpg") == nil,
           "chrome probe: enforces https and allowlisted artwork hosts")
 
+    // LyricFlowDirection: AeroplaneFlowModel reverses Z-depth cleanly between backward->forward and forward->backward.
+    let dirTestLyrics = TimedLyrics(tier: .wordLevel, words: [
+        TimedWord(text: "One", start: 0.0, end: 0.5, line: 0),
+        TimedWord(text: "Two", start: 0.5, end: 1.0, line: 0),
+        TimedWord(text: "Three", start: 1.0, end: 1.5, line: 0),
+        TimedWord(text: "Four", start: 1.5, end: 2.0, line: 0),
+    ])
+    let flowCanvas = CGSize(width: 1280, height: 720)
+    let flowBand: CGFloat = 400
+    let b2f = AeroplaneFlowModel.wordStates(
+        in: dirTestLyrics, at: 0.55, canvas: flowCanvas, band: flowBand, scale: 1.0,
+        flowDirection: .backwardToForward
+    )
+    let f2b = AeroplaneFlowModel.wordStates(
+        in: dirTestLyrics, at: 0.55, canvas: flowCanvas, band: flowBand, scale: 1.0,
+        flowDirection: .forwardToBackward
+    )
+    let b2fPrevDepth = b2f.first(where: { $0.id == 0 })?.depthOffset
+    let b2fNextDepth = b2f.first(where: { $0.id == 2 })?.depthOffset
+    let f2bPrevDepth = f2b.first(where: { $0.id == 0 })?.depthOffset
+    let f2bNextDepth = f2b.first(where: { $0.id == 2 })?.depthOffset
+    let directionsFlipped = (b2fPrevDepth ?? 0) < 0 && (b2fNextDepth ?? 0) > 0
+        && (f2bPrevDepth ?? 0) > 0 && (f2bNextDepth ?? 0) < 0
+    check(LyricFlowDirection.allCases.count == 2 && directionsFlipped,
+          "lyric flow direction: flips Z-depth sign between backward-to-forward and forward-to-backward")
+    check(f2b.count <= AeroplaneFlowModel.maxVisibleWords
+          && zip(f2b, f2b.dropFirst()).allSatisfy { $0.depthOffset >= $1.depthOffset },
+          "lyric flow direction: forward-to-backward keeps bounded back-to-front depth order")
+
+    // ScrollAdjust.GestureFilter: vertical trackpad scroll with initial jitter must NOT activate a slider.
+    var filter = ScrollAdjust.GestureFilter()
+    let jitterVerticalRejected =
+        !filter.shouldConsume(phase: .mayBegin, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: .began, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: .changed, momentumPhase: [], hasPreciseDeltas: true, deltaX: 1.0, deltaY: 0.0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: .changed, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0.2, deltaY: -8.0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: .changed, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0.0, deltaY: -12.0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: .ended, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: [], momentumPhase: .changed, hasPreciseDeltas: true, deltaX: 0, deltaY: -6.0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: [], momentumPhase: .ended, hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+    check(jitterVerticalRejected && filter.state == .idle,
+          "scroll adjust: vertical trackpad scroll with 1px horizontal jitter passes through")
+
+    // Deliberate horizontal trackpad swipe claims ownership and keeps momentum until ended.
+    let horizontalOwned =
+        !filter.shouldConsume(phase: .began, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+        && filter.shouldConsume(phase: .changed, momentumPhase: [], hasPreciseDeltas: true, deltaX: -6.0, deltaY: 0.5, inside: true, isEnabled: true)
+        && filter.shouldConsume(phase: .changed, momentumPhase: [], hasPreciseDeltas: true, deltaX: -2.0, deltaY: 5.0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: .ended, momentumPhase: [], hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+        && filter.shouldConsume(phase: [], momentumPhase: .changed, hasPreciseDeltas: true, deltaX: -3.0, deltaY: 0, inside: true, isEnabled: true)
+        && filter.shouldConsume(phase: [], momentumPhase: .ended, hasPreciseDeltas: true, deltaX: 0, deltaY: 0, inside: true, isEnabled: true)
+    check(horizontalOwned && filter.state == .idle,
+          "scroll adjust: deliberate horizontal trackpad swipe adjusts slider and ends cleanly")
+
+    // Disabled sliders ignore all scroll events, including discrete mouse wheels.
+    let disabledIgnored =
+        !filter.shouldConsume(phase: .began, momentumPhase: [], hasPreciseDeltas: true, deltaX: -10, deltaY: 0, inside: true, isEnabled: false)
+        && !filter.shouldConsume(phase: [], momentumPhase: [], hasPreciseDeltas: false, deltaX: 0, deltaY: 1, inside: true, isEnabled: false)
+    check(disabledIgnored, "scroll adjust: disabled sliders ignore trackpad and mouse wheel events")
+
+    // Unphased precise diagonal jitter is rejected; clear horizontal unphased swipe is consumed.
+    let unphasedCheck =
+        !filter.shouldConsume(phase: [], momentumPhase: [], hasPreciseDeltas: true, deltaX: 1.0, deltaY: 0.8, inside: true, isEnabled: true)
+        && filter.shouldConsume(phase: [], momentumPhase: [], hasPreciseDeltas: true, deltaX: 5.0, deltaY: 0.5, inside: true, isEnabled: true)
+        && filter.shouldConsume(phase: [], momentumPhase: [], hasPreciseDeltas: false, deltaX: 0, deltaY: 1.0, inside: true, isEnabled: true)
+        && !filter.shouldConsume(phase: [], momentumPhase: [], hasPreciseDeltas: false, deltaX: 0, deltaY: 1.0, inside: false, isEnabled: true)
+    check(unphasedCheck, "scroll adjust: unphased precise requires horizontal ratio and discrete wheel checks bounds")
+
+    // Horizontal delta helper ignores vertical drift and respects natural scrolling inversion.
+    let hDeltaNatural = ScrollAdjust.horizontalChange(deltaX: -40.0, inverted: true, hasPreciseDeltas: true, span: 1.0)
+    let hDeltaClassic = ScrollAdjust.horizontalChange(deltaX: -40.0, inverted: false, hasPreciseDeltas: true, span: 1.0)
+    check(hDeltaNatural == -0.1 && hDeltaClassic == 0.1,
+          "scroll adjust: horizontalChange computes exact signed delta for natural and classic scrolling")
+
     guard failures == 0 else {
         print("self-check: \(failures) failure(s)")
         exit(1)

@@ -2,6 +2,14 @@
 
 Each release's notes. `scripts/release.sh` copies the section for the version it builds into the GitHub release and into the update window.
 
+## 0.5.1
+
+- **Universal macOS release builds & signing**: macOS releases now build as Universal binaries (`arm64` + `x86_64`), sign with a persistent `"Sonic Release Signing"` certificate in CI so macOS remembers Spotify and Music permissions across updates, and automatically generate a signed Sparkle `appcast.xml` with formatted HTML release notes.
+- **YouTube in Chrome support (macOS)**: added no-extension YouTube Chrome detection with an in-app setup and verification guide (`YouTubeGuideView`).
+- **Lyric-speed particles, water album cover & smooth lyric flow**: added dynamic lyric-speed-synced particles, an animated water effect over the album cover during playback, and smoother lyric transitions across both macOS and Windows.
+- **Windows reliability & UX**: statically linked the MSVC C runtime (no VC++ Redistributable required), added a `MessageBoxW` error popup with `%LOCALAPPDATA%\Sonic\sonic.log`, a visible **SONIC • READY** launch card, per-monitor DPI scaling (`GetDpiForWindow` + `WM_DPICHANGED`), `WM_DISPLAYCHANGE` repositioning, `TaskbarCreated` tray recovery, embedded multi-size `Sonic.ico`, saved **Drag Position** / **Lock Position** offsets in `%LOCALAPPDATA%\Sonic\config.json`, smooth word-by-word highlight sweep, and a background WinHTTP GitHub Releases update checker.
+- **Docs & pipeline fixes**: updated install/README clone paths (`cd sonic-app`), Universal macOS wording, `architecture.svg` counts (`84 Swift files`), SkyLight defensive fallback logging, SignPath code-signing policy docs, and Windows PE version metadata.
+
 ## 0.5.0
 
 - **Sonic brand & visual identity**: redesigned app icon (frosted liquid-glass **S** with glowing coral-to-amber sine-wave pulse over dark indigo-magenta-amber aurora), monochrome vector menu-bar template icon, refreshed README banner, social preview, DMG installer background, and Obsidian/Aurora/Coral-Amber technical diagrams.

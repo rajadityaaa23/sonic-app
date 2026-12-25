@@ -1,10 +1,14 @@
 pub mod backdrop;
 pub mod config;
+pub mod lyric_flow;
 pub mod lyrics;
 pub mod media;
 #[cfg(windows)]
 pub mod overlay;
+pub mod particles;
+pub mod preview;
 pub mod updater;
+pub mod water;
 
 /// Runs deterministic unit self-checks for CI and release verification (`sonic.exe --self-check`).
 pub fn run_self_check() -> Result<(), String> {
@@ -85,6 +89,81 @@ pub fn run_self_check() -> Result<(), String> {
     cache.insert_negative("missing-track".into());
     if !matches!(cache.get_lines("missing-track"), lyrics::CacheLookup::Negative) {
         return Err("negative cache entry did not return CacheLookup::Negative".into());
+    }
+
+    // 6. Verify lyric-speed particle cadence responsiveness & jump-free phase integration.
+    let slow_lines = lyrics::parse_lrc_lines("[00:00.00]Slow\n[00:01.40]calm\n[00:02.80]line\n");
+    let fast_lines = lyrics::parse_lrc_lines(
+        "[00:00.00]Varna Pitai ke baad hum ready\n[00:01.00]rakhe baraf Tera jalta ni bulb\n[00:02.00]Tu file puri corrupt anti virus\n",
+    );
+    let slow_c = particles::cadence_profile(&slow_lines, 1.2);
+    let fast_c = particles::cadence_profile(&fast_lines, 1.2);
+    if fast_c.speed_multiplier <= slow_c.speed_multiplier || fast_c.density_ratio <= slow_c.density_ratio {
+        return Err(format!(
+            "particle cadence failed to scale with lyric speed: slow={slow_c:?} fast={fast_c:?}"
+        ));
+    }
+    let p_a = particles::integrated_phase_time(&fast_lines, 0.8);
+    let p_b = particles::integrated_phase_time(&fast_lines, 1.6);
+    if p_b <= p_a {
+        return Err("integrated_phase_time must be strictly monotonic".into());
+    }
+    let mut pf = particles::ParticleField::new();
+    pf.step(0.05, &fast_c, true);
+    let pf_playing = pf.phase_accum;
+    pf.step(0.5, &fast_c, false);
+    if (pf.phase_accum - pf_playing).abs() > 1e-12 {
+        return Err("ParticleField phase must freeze when paused".into());
+    }
+
+    // 7. Verify water-type album cover animation while playing vs static when paused / reduce_motion.
+    let sharp = backdrop::make_sharp_backdrop(&src, 600, 300, 64)
+        .ok_or_else(|| "sharp backdrop generation returned None".to_string())?;
+    let blurred = backdrop::make_blurred_backdrop(&src, 600, 300, 64, 4)
+        .ok_or_else(|| "blurred backdrop generation returned None".to_string())?;
+    let pair = water::WaterBackdropPair::new(sharp, blurred);
+    let w1 = water::WaterSurface::render_frame_bgra(&pair, 96, 64, 0.25, 12.0, 0.9, false);
+    let w2 = water::WaterSurface::render_frame_bgra(&pair, 96, 64, 1.35, 12.0, 0.9, false);
+    if w1 == w2 {
+        return Err("WaterSurface frames must animate across playback timestamps".into());
+    }
+    let wr1 = water::WaterSurface::render_frame_bgra(&pair, 96, 64, 0.25, 12.0, 0.9, true);
+    let wr2 = water::WaterSurface::render_frame_bgra(&pair, 96, 64, 1.35, 12.0, 0.9, true);
+    if wr1 != wr2 {
+        return Err("WaterSurface frames must freeze when reduce_motion is enabled".into());
+    }
+
+    // 8. Verify smooth monotonic flowing lyrics cursor & bounded non-overlapping layout.
+    let mut prev_cursor = lyric_flow::continuous_cursor(&fast_lines, 0.0);
+    for step in 1..=50 {
+        let t = step as f64 * 0.05;
+        let cur = lyric_flow::continuous_cursor(&fast_lines, t);
+        if cur <= prev_cursor {
+            return Err(format!("continuous_cursor not strictly monotonic at t={t}: {prev_cursor} -> {cur}"));
+        }
+        prev_cursor = cur;
+    }
+    for &(w, h, fs) in &[(680.0, 190.0, false), (1280.0, 720.0, true)] {
+        let flow = lyric_flow::compute_flow_words(&fast_lines, 1.15, w, h, fs);
+        if flow.is_empty() || flow.len() > lyric_flow::MAX_FLOW_WORDS {
+            return Err(format!("unexpected flow_words len {} (fullscreen={fs})", flow.len()));
+        }
+    }
+
+    // 9. Verify preview renderer produces valid PNGs for both nowplaying and ambient modes.
+    let tmp_dir = std::env::temp_dir();
+    for (mode, fname) in [
+        (preview::PreviewMode::NowPlaying, "sonic_selfcheck_nowplaying.png"),
+        (preview::PreviewMode::Ambient, "sonic_selfcheck_ambient.png"),
+    ] {
+        let (pw, ph, rgba) = preview::render_preview_rgba(mode, 1.25);
+        let p = tmp_dir.join(fname);
+        preview::write_rgba_png(&p, pw, ph, &rgba)?;
+        let data = std::fs::read(&p).map_err(|e| format!("failed to read self-check PNG: {e}"))?;
+        let _ = std::fs::remove_file(&p);
+        if !data.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]) || data.len() < 10_000 {
+            return Err(format!("invalid preview PNG output for {fname}"));
+        }
     }
 
     Ok(())

@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. v0.5.0). Defaults to v<CFBundleShortVersionString>.'
+        description: 'Release tag to publish (e.g. v0.5.1). Defaults to v<CFBundleShortVersionString>.'
         required: false
         type: string
 
@@ -102,7 +102,7 @@ jobs:
           rm -P "$keydir/key"
           [[ "$SIGNATURE" == sparkle:edSignature=* ]] || { echo "Sparkle signing failed"; exit 1; }
           NOTES=$(awk -v v="$VERSION" '
-            $0 ~ "^## " v "([^0-9]|$)" { on=1; next }
+            index($0, "## " v) == 1 && (length($0) == length("## " v) || substr($0, length("## " v) + 1, 1) !~ /[0-9]/) { on=1; next }
             on && /^## / { exit }
             on { print }
           ' CHANGELOG.md)
@@ -119,7 +119,7 @@ jobs:
               return s
 
           path, version, build, min_system, repo, signature, notes = sys.argv[1:]
-          items = "".join(f"<li>{md_inline(line[2:].strip())}</li>" for line in notes.splitlines() if line.startswith(("- ", "* ")))
+          items = "".join(f"<li>{md_inline(line.lstrip()[2:].strip())}</li>" for line in notes.splitlines() if line.lstrip().startswith(("- ", "* ")))
           url = f"https://github.com/{repo}/releases/download/v{version}/Sonic-{version}.dmg"
           feed = f"""<?xml version="1.0" encoding="utf-8"?>
           <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -253,24 +253,25 @@ jobs:
           cd ..
 
           python3 - "$VERSION" "$DMG_NAME" <<'PY'
-          import sys, textwrap
+          import os, sys, textwrap
           version, dmg_name = sys.argv[1], sys.argv[2]
+          appcast_row = "| **macOS Auto-Update Feed** | **appcast.xml** | Signed Sparkle EdDSA update feed |\n" if os.path.exists("release-assets/appcast.xml") else ""
           notes = textwrap.dedent(f"""\
           ### Downloads
 
           | Platform | File | Description |
           | :--- | :--- | :--- |
-          | **macOS 15+ (Apple Silicon)** | **{dmg_name}** / **Sonic-macOS.dmg** | Drag-and-drop macOS installer disk image (versioned & stable alias) |
+          | **macOS 15+ (Universal: Apple Silicon & Intel)** | **{dmg_name}** / **Sonic-macOS.dmg** | Drag-and-drop macOS installer disk image (versioned & stable alias) |
           | **Windows 10/11 (x64)** | **Sonic-Windows-x64.exe** | Standalone native Rust + Win32 + Direct2D executable |
           | **Both Devices (Install Guide)** | **Sonic-Install-Guide.zip** | Zip archive with installation instructions for both macOS and Windows |
-          | **Checksums** | **SHA256SUMS.txt** | SHA-256 verification hashes for all downloads |
+          {appcast_row}| **Checksums** | **SHA256SUMS.txt** | SHA-256 verification hashes for all downloads |
 
           ---
 
-          ### Install on macOS (15+ / Apple Silicon)
+          ### Install on macOS (15+ / Universal: Apple Silicon & Intel)
           1. Download **{dmg_name}** below and open it.
           2. Drag **Sonic.app** into **Applications**, then open it.
-          3. First launch (ad-hoc signed build): click **Done** if macOS warns it cannot check the app, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/Sonic.app`).
+          3. First launch (self-signed, not notarized): click **Done** if macOS warns it cannot check the app, then go to **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/Sonic.app`).
 
           ### Install on Windows (10/11, x64)
           1. Download **Sonic-Windows-x64.exe** below.

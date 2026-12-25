@@ -4,14 +4,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows::core::{w, PCWSTR, Result};
+use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
-    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+    D2D_POINT_2F, D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
@@ -52,10 +54,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
+use crate::backdrop::BackdropBuffer;
 use crate::config::AppConfig;
-use crate::lyrics::{self, LyricLine};
+use crate::lyric_flow;
+use crate::lyrics::LyricLine;
 use crate::media::{smtc, LyricsUpdate, MediaSnapshot, TrackInfo};
+use crate::particles::{self, CadenceProfile, ParticleField};
 use crate::updater;
+use crate::water::{WaterBackdropPair, WaterSurface};
 
 const WM_APP_MEDIA_UPDATE: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
@@ -76,6 +82,7 @@ const MENU_RESET_POSITION: usize = 1004;
 const MENU_QUIT: usize = 1005;
 
 const CARD_RADIUS: f32 = 24.0;
+const BASE_ACTIVE_FONT_PT: f32 = 26.0;
 const SONIC_ICO: &[u8] = include_bytes!("../Sonic.ico");
 
 /// Extracts the best matching PNG-in-ICO entry (`target_px` square) and builds an `HICON`.
@@ -114,15 +121,36 @@ unsafe fn load_embedded_icon(target_px: u8) -> Option<HICON> {
     .ok()
 }
 
-/// Computes normalized progress `[0.0, 1.0]` across the active lyric line using per-word timings.
-fn active_line_progress(line: &LyricLine, pos_secs: f64) -> f32 {
-    if let (Some(first), Some(last)) = (line.words.first(), line.words.last()) {
-        let start = first.start_secs;
-        let end = (last.start_secs + last.duration_secs.max(0.08)).max(start + 0.15);
-        return ((pos_secs - start) / (end - start)).clamp(0.0, 1.0) as f32;
+fn identity_matrix() -> Matrix3x2 {
+    Matrix3x2 {
+        M11: 1.0,
+        M12: 0.0,
+        M21: 0.0,
+        M22: 1.0,
+        M31: 0.0,
+        M32: 0.0,
     }
-    let dur = (line.end_secs - line.start_secs).max(0.25);
-    ((pos_secs - line.start_secs) / dur).clamp(0.0, 1.0) as f32
+}
+
+/// Computes the capped water-surface offscreen resolution (`out_w <= 512`) preserving aspect ratio.
+fn water_target_dims(win_w: i32, win_h: i32) -> (usize, usize) {
+    let out_w = (win_w.max(64) as usize).min(512);
+    let aspect = (win_h.max(1) as f32 / win_w.max(1) as f32).clamp(0.15, 2.5);
+    let out_h = ((out_w as f32 * aspect).round() as usize).clamp(32, 512);
+    (out_w, out_h)
+}
+
+/// Builds a `WaterBackdropPair` from incoming blurred + sharp premultiplied BGRA buffers.
+/// Falls back to using the blurred buffer for both layers if sharp art is absent.
+fn build_water_pair(
+    blur_art: &(usize, usize, Vec<u8>),
+    sharp_art: Option<&(usize, usize, Vec<u8>)>,
+) -> Option<WaterBackdropPair> {
+    let blurred = BackdropBuffer::from_premultiplied_bgra(blur_art.0, blur_art.1, &blur_art.2)?;
+    let sharp = sharp_art
+        .and_then(|s| BackdropBuffer::from_premultiplied_bgra(s.0, s.1, &s.2))
+        .unwrap_or_else(|| blurred.clone());
+    Some(WaterBackdropPair::new(sharp, blurred))
 }
 
 struct DibSurface {
@@ -225,8 +253,17 @@ struct AppState {
     fmt_side: IDWriteTextFormat,
     fmt_meta: IDWriteTextFormat,
 
-    // Current & previous blurred backdrops (for smooth crossfade)
+    // Current & previous backdrops + reusable water-surface state
     source_artwork: Option<(usize, usize, Vec<u8>)>,
+    sharp_artwork: Option<(usize, usize, Vec<u8>)>,
+    water_pair: Option<WaterBackdropPair>,
+    water_surface: WaterSurface,
+    particle_field: ParticleField,
+    water_scratch_bgra: Vec<u8>,
+    water_last_phase: f64,
+    water_last_dims: (usize, usize),
+    water_last_fullscreen: bool,
+    water_last_reduce_motion: bool,
     current_backdrop: Option<BackdropImage>,
     prev_backdrop: Option<BackdropImage>,
 }
@@ -314,85 +351,58 @@ fn compute_overlay_rect(pt: POINT, fullscreen: bool, dpi_scale: f32) -> (i32, i3
     }
 }
 
-/// Applies anti-aliased rounded-corner masking directly to a premultiplied BGRA bitmap
-/// (cover-scaled to match card aspect ratio) so Direct2D can draw rounded blurred covers
-/// without `PushLayer` overhead.
-fn prepare_rounded_backdrop_bgra(
-    src_w: usize,
-    src_h: usize,
-    src_bgra: &[u8],
-    card_w: i32,
-    card_h: i32,
-    radius_px: f32,
-) -> (usize, usize, Vec<u8>) {
-    let dst_w = (card_w.max(64) as usize).min(512);
-    let aspect = (card_h as f32 / card_w.max(1) as f32).clamp(0.15, 2.0);
-    let dst_h = ((dst_w as f32 * aspect).round() as usize).max(32);
-
-    let src_aspect = src_w as f32 / src_h.max(1) as f32;
-    let dst_aspect = dst_w as f32 / dst_h.max(1) as f32;
-
-    // Cover-crop rectangle inside source image.
-    let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > dst_aspect {
-        let cw = (src_h as f32 * dst_aspect).min(src_w as f32);
-        ((src_w as f32 - cw) * 0.5, 0.0, cw, src_h as f32)
-    } else {
-        let ch = (src_w as f32 / dst_aspect).min(src_h as f32);
-        (0.0, (src_h as f32 - ch) * 0.5, src_w as f32, ch)
-    };
-
-    let scale = dst_w as f32 / card_w.max(1) as f32;
-    let r = (radius_px * scale).clamp(0.0, (dst_w.min(dst_h) as f32) * 0.5);
-    let half_w = dst_w as f32 * 0.5;
-    let half_h = dst_h as f32 * 0.5;
-
-    let mut out = vec![0u8; dst_w * dst_h * 4];
-    for y in 0..dst_h {
-        let py = y as f32 + 0.5;
-        let sy = (crop_y + (py / dst_h as f32) * crop_h)
-            .clamp(0.0, (src_h.saturating_sub(1)) as f32);
-        let y0 = sy.floor() as usize;
-        let y1 = (y0 + 1).min(src_h.saturating_sub(1));
-        let wy = sy - y0 as f32;
-
-        let dy_sdf = (py - half_h).abs() - (half_h - r);
-        for x in 0..dst_w {
-            let px = x as f32 + 0.5;
-            let dx_sdf = (px - half_w).abs() - (half_w - r);
-            let outside_x = dx_sdf.max(0.0);
-            let outside_y = dy_sdf.max(0.0);
-            let inside = dx_sdf.max(dy_sdf).min(0.0);
-            let sdf = (outside_x * outside_x + outside_y * outside_y).sqrt() + inside - r;
-            let mask = (0.5 - sdf).clamp(0.0, 1.0);
-
-            let di = (y * dst_w + x) * 4;
-            if mask <= 0.001 {
-                continue;
+impl AppState {
+    unsafe fn upload_or_update_backdrop(
+        &self,
+        img: &mut BackdropImage,
+        w: usize,
+        h: usize,
+        bgra: &[u8],
+    ) {
+        if w == 0 || h == 0 || bgra.len() < w * h * 4 {
+            return;
+        }
+        let pitch = (w * 4) as u32;
+        if let Some(ref bmp) = img.bitmap {
+            if img.width == w && img.height == h {
+                let dst_rect = D2D_RECT_U {
+                    left: 0,
+                    top: 0,
+                    right: w as u32,
+                    bottom: h as u32,
+                };
+                if bmp
+                    .CopyFromMemory(Some(&dst_rect), bgra.as_ptr().cast(), pitch)
+                    .is_ok()
+                {
+                    return;
+                }
             }
+        }
 
-            let sx = (crop_x + (px / dst_w as f32) * crop_w)
-                .clamp(0.0, (src_w.saturating_sub(1)) as f32);
-            let x0 = sx.floor() as usize;
-            let x1 = (x0 + 1).min(src_w.saturating_sub(1));
-            let wx = sx - x0 as f32;
-
-            for c in 0..4 {
-                let p00 = src_bgra[(y0 * src_w + x0) * 4 + c] as f32;
-                let p10 = src_bgra[(y0 * src_w + x1) * 4 + c] as f32;
-                let p01 = src_bgra[(y1 * src_w + x0) * 4 + c] as f32;
-                let p11 = src_bgra[(y1 * src_w + x1) * 4 + c] as f32;
-                let top = p00 + (p10 - p00) * wx;
-                let bot = p01 + (p11 - p01) * wx;
-                let v = top + (bot - top) * wy;
-                out[di + c] = (v * mask).round().clamp(0.0, 255.0) as u8;
-            }
+        img.bitmap = None;
+        img.width = w;
+        img.height = h;
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U {
+            width: w as u32,
+            height: h as u32,
+        };
+        if let Ok(bmp) = self
+            .rt
+            .CreateBitmap(size, Some(bgra.as_ptr().cast()), pitch, &props)
+        {
+            img.bitmap = Some(bmp);
         }
     }
 
-    (dst_w, dst_h, out)
-}
-
-impl AppState {
     unsafe fn upload_bitmap(&self, img: &mut BackdropImage) {
         if img.bitmap.is_some() || img.width == 0 || img.height == 0 {
             return;
@@ -418,25 +428,84 @@ impl AppState {
         }
     }
 
+    unsafe fn sync_water_backdrop(&mut self) {
+        let Some(ref pair) = self.water_pair else {
+            return;
+        };
+        let (out_w, out_h) = water_target_dims(self.win_w, self.win_h);
+        let reduce = self.config.reduce_motion;
+        let phase = self.water_surface.phase_secs;
+
+        let needs_redraw = self
+            .current_backdrop
+            .as_ref()
+            .and_then(|b| b.bitmap.as_ref())
+            .is_none()
+            || self.water_last_dims != (out_w, out_h)
+            || self.water_last_fullscreen != self.fullscreen
+            || self.water_last_reduce_motion != reduce
+            || (!reduce && (phase - self.water_last_phase).abs() > 1e-4);
+
+        if !needs_redraw {
+            return;
+        }
+
+        let radius_px = if self.fullscreen {
+            0.0
+        } else {
+            CARD_RADIUS * self.dpi_scale * (out_w as f32 / self.win_w.max(1) as f32)
+        };
+
+        WaterSurface::render_frame_bgra_into(
+            pair,
+            out_w,
+            out_h,
+            phase,
+            radius_px,
+            1.0,
+            reduce,
+            &mut self.water_scratch_bgra,
+        );
+
+        let mut img = self.current_backdrop.take().unwrap_or_else(|| BackdropImage {
+            width: out_w,
+            height: out_h,
+            bgra: Vec::new(),
+            bitmap: None,
+        });
+        self.upload_or_update_backdrop(&mut img, out_w, out_h, &self.water_scratch_bgra);
+        self.current_backdrop = Some(img);
+
+        self.water_last_phase = phase;
+        self.water_last_dims = (out_w, out_h);
+        self.water_last_fullscreen = self.fullscreen;
+        self.water_last_reduce_motion = reduce;
+    }
+
     unsafe fn apply_snapshot(&mut self, snap: MediaSnapshot) {
         let was_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
         self.track = snap.track;
         let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
 
         if snap.artwork_changed {
-            self.prev_backdrop = self.current_backdrop.take();
-            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS * self.dpi_scale };
-            self.source_artwork = snap.artwork_bgra;
-            self.current_backdrop = self.source_artwork.as_ref().map(|(w, h, bgra)| {
-                let (rw, rh, rounded) =
-                    prepare_rounded_backdrop_bgra(*w, *h, bgra, self.win_w, self.win_h, radius);
-                BackdropImage {
-                    width: rw,
-                    height: rh,
-                    bgra: rounded,
-                    bitmap: None,
+            // Freeze previous backdrop into its own static bgra buffer for smooth crossfade.
+            if let Some(mut old) = self.current_backdrop.take() {
+                if old.bgra.is_empty() && !self.water_scratch_bgra.is_empty() {
+                    old.bgra = self.water_scratch_bgra.clone();
+                    old.bitmap = None;
                 }
-            });
+                self.prev_backdrop = Some(old);
+            } else {
+                self.prev_backdrop = None;
+            }
+            self.source_artwork = snap.artwork_bgra;
+            self.sharp_artwork = snap.sharp_artwork_bgra;
+            self.water_pair = self
+                .source_artwork
+                .as_ref()
+                .and_then(|blur| build_water_pair(blur, self.sharp_artwork.as_ref()));
+            self.water_last_dims = (0, 0);
+            self.sync_water_backdrop();
             self.backdrop_fade = if self.config.reduce_motion { 1.0 } else { 0.0 };
         }
 
@@ -551,6 +620,18 @@ impl AppState {
             }
         }
 
+        let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
+        if is_playing && !self.config.reduce_motion {
+            let pos = self
+                .track
+                .as_ref()
+                .map(|t| t.extrapolated_position(now))
+                .unwrap_or(0.0);
+            let cadence = particles::cadence_profile(&self.lines, pos);
+            self.particle_field.step(dt as f64, &cadence, true);
+            self.water_surface.step(dt as f64, true, false);
+        }
+
         self.render();
         self.sync_timers_with_state();
     }
@@ -659,19 +740,12 @@ impl AppState {
         self.win_h = h;
 
         if size_changed {
-            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS * self.dpi_scale };
             self.prev_backdrop = None;
             self.backdrop_fade = 1.0;
-            self.current_backdrop = self.source_artwork.as_ref().map(|(sw, sh, bgra)| {
-                let (rw, rh, prepared) =
-                    prepare_rounded_backdrop_bgra(*sw, *sh, bgra, w, h, radius);
-                BackdropImage {
-                    width: rw,
-                    height: rh,
-                    bgra: prepared,
-                    bitmap: None,
-                }
-            });
+            self.water_last_dims = (0, 0);
+            if let Some(ref mut cur) = self.current_backdrop {
+                cur.bitmap = None;
+            }
         }
 
         let _ = SetWindowPos(
@@ -689,6 +763,10 @@ impl AppState {
     }
 
     unsafe fn render(&mut self) {
+        if self.config.album_backdrop {
+            self.sync_water_backdrop();
+        }
+
         let bind_rect = RECT {
             left: 0,
             top: 0,
@@ -704,6 +782,7 @@ impl AppState {
         let alpha = self.overlay_alpha.clamp(0.0, 1.0);
 
         self.rt.BeginDraw();
+        self.rt.SetTransform(&identity_matrix());
         self.rt.Clear(Some(&color(0.0, 0.0, 0.0, 0.0)));
 
         if alpha > 0.005 {
@@ -726,9 +805,14 @@ impl AppState {
                 self.rt.FillRoundedRectangle(&rounded, &bg_brush);
             }
 
-            // 2. Blurred album-cover backdrop (with crossfade)
+            // 2. Water-animated album-cover backdrop (with crossfade)
             if self.config.album_backdrop {
-                let bmp_opacity = (self.config.backdrop_opacity * 1.45).clamp(0.0, 0.92) * alpha;
+                let base_op = if self.fullscreen {
+                    (self.config.backdrop_opacity * 1.95).clamp(0.0, 0.96)
+                } else {
+                    (self.config.backdrop_opacity * 1.55).clamp(0.0, 0.92)
+                };
+                let bmp_opacity = base_op * alpha;
                 if self.backdrop_fade < 1.0 {
                     if let Some(mut prev) = self.prev_backdrop.take() {
                         self.upload_bitmap(&mut prev);
@@ -744,8 +828,7 @@ impl AppState {
                         self.prev_backdrop = Some(prev);
                     }
                 }
-                if let Some(mut cur) = self.current_backdrop.take() {
-                    self.upload_bitmap(&mut cur);
+                if let Some(ref cur) = self.current_backdrop {
                     if let Some(ref bmp) = cur.bitmap {
                         self.rt.DrawBitmap(
                             bmp,
@@ -755,7 +838,6 @@ impl AppState {
                             None,
                         );
                     }
-                    self.current_backdrop = Some(cur);
                 }
             }
 
@@ -763,15 +845,15 @@ impl AppState {
             let fog_stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
-                    color: color(0.06, 0.07, 0.13, 0.56 * alpha),
+                    color: color(0.06, 0.07, 0.13, 0.48 * alpha),
                 },
                 D2D1_GRADIENT_STOP {
                     position: 0.5,
-                    color: color(0.05, 0.05, 0.10, 0.36 * alpha),
+                    color: color(0.05, 0.05, 0.10, 0.28 * alpha),
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.0,
-                    color: color(0.04, 0.04, 0.09, 0.62 * alpha),
+                    color: color(0.04, 0.04, 0.09, 0.56 * alpha),
                 },
             ];
             if let Ok(stops) = self.rt.CreateGradientStopCollection(
@@ -818,7 +900,18 @@ impl AppState {
                 }
             }
 
-            // 5. Hairline frosted glass border (desktop overlay mode only)
+            // 5. Lyric-speed-synced radial particle streaks & glowing tip dots
+            let pos = self
+                .track
+                .as_ref()
+                .map(|t| t.extrapolated_position(Instant::now()))
+                .unwrap_or(0.0);
+            let cadence = particles::cadence_profile(&self.lines, pos);
+            if self.track.is_some() && !self.repositioning && !self.config.reduce_motion {
+                self.render_particles(w, h, alpha, &cadence);
+            }
+
+            // 6. Hairline frosted glass border (desktop overlay mode only)
             if !self.fullscreen {
                 if let Ok(border_brush) = self
                     .rt
@@ -828,8 +921,9 @@ impl AppState {
                 }
             }
 
-            // 6. Lyrics & track metadata text
-            self.render_text(w, h, alpha);
+            // 7. Smooth flowing Z-depth lyrics & track metadata text
+            self.render_text(w, h, alpha, pos);
+            self.rt.SetTransform(&identity_matrix());
         }
 
         let _ = self.rt.EndDraw(None, None);
@@ -865,7 +959,68 @@ impl AppState {
         let _ = ReleaseDC(None, screen_dc);
     }
 
-    unsafe fn render_text(&self, w: f32, h: f32, alpha: f32) {
+    unsafe fn render_particles(&self, w: f32, h: f32, alpha: f32, cadence: &CadenceProfile) {
+        let origin_y_ratio = if self.fullscreen { 0.38 } else { 0.42 };
+        let streaks = self
+            .particle_field
+            .particles(w as f64, h as f64, origin_y_ratio, cadence);
+        if streaks.is_empty() {
+            return;
+        }
+
+        let Ok(streak_brush) = self
+            .rt
+            .CreateSolidColorBrush(&color(1.0, 0.92, 0.68, 0.5 * alpha), None)
+        else {
+            return;
+        };
+        let Ok(tip_brush) = self
+            .rt
+            .CreateSolidColorBrush(&color(1.0, 0.98, 0.88, 0.8 * alpha), None)
+        else {
+            return;
+        };
+
+        let card_pad = 6.0 * self.dpi_scale;
+        for s in streaks {
+            let hx = s.head_x as f32;
+            let hy = s.head_y as f32;
+            let tx = s.tail_x as f32;
+            let ty = s.tail_y as f32;
+
+            // Keep streaks smoothly faded inside desktop overlay card bounds.
+            let boundary_fade = if self.fullscreen {
+                1.0
+            } else {
+                let fx = ((hx.min(w - hx)) / card_pad).clamp(0.0, 1.0);
+                let fy = ((hy.min(h - hy)) / card_pad).clamp(0.0, 1.0);
+                fx * fy
+            };
+            let a = (s.alpha as f32) * alpha * boundary_fade;
+            if a <= 0.01 {
+                continue;
+            }
+
+            streak_brush.SetColor(&color(1.0, 0.91, 0.66, (a * 0.72).clamp(0.0, 1.0)));
+            self.rt.DrawLine(
+                D2D_POINT_2F { x: tx, y: ty },
+                D2D_POINT_2F { x: hx, y: hy },
+                &streak_brush,
+                s.stroke_width as f32,
+                None,
+            );
+
+            tip_brush.SetColor(&color(1.0, 0.98, 0.88, a.clamp(0.0, 1.0)));
+            let tip = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: hx, y: hy },
+                radiusX: s.tip_radius as f32,
+                radiusY: s.tip_radius as f32,
+            };
+            self.rt.FillEllipse(&tip, &tip_brush);
+        }
+    }
+
+    unsafe fn render_text(&self, w: f32, h: f32, alpha: f32, pos: f64) {
         let s = self.dpi_scale;
         let pad_x = 34.0 * s;
 
@@ -971,9 +1126,6 @@ impl AppState {
             return;
         };
 
-        let pos = track.extrapolated_position(Instant::now());
-        let active_idx = lyrics::active_line_index(&self.lines, pos);
-
         // Top subtle track / artist eyebrow
         let meta = if track.artist.trim().is_empty() {
             track.title.clone()
@@ -1035,123 +1187,125 @@ impl AppState {
             return;
         }
 
-        let (prev_text, cur_text, next_text) = match active_idx {
-            None => (
-                None,
-                Some(self.lines[0].text.as_str()),
-                self.lines.get(1).map(|l| l.text.as_str()),
-            ),
-            Some(i) => (
-                i.checked_sub(1).and_then(|pi| self.lines.get(pi)).map(|l| l.text.as_str()),
-                Some(self.lines[i].text.as_str()),
-                self.lines.get(i + 1).map(|l| l.text.as_str()),
-            ),
+        // Smooth continuous Z-depth flowing lyrics (with radial zoom-blur exit ghost passes).
+        let flow_words =
+            lyric_flow::compute_flow_words(&self.lines, pos, w as f64, h as f64, self.fullscreen);
+        let base_fmt_size = BASE_ACTIVE_FONT_PT * s;
+        let vanish_x = w * 0.50;
+        let vanish_y = h * if self.fullscreen { 0.36 } else { 0.40 };
+
+        let Ok(flow_brush) = self
+            .rt
+            .CreateSolidColorBrush(&color(1.0, 0.99, 0.96, alpha), None)
+        else {
+            return;
         };
 
-        if let Some(prev) = prev_text {
-            let pw = to_wide(prev);
-            self.rt.DrawText(
-                &pw,
-                &self.fmt_side,
-                &rect_f(pad_x, 38.0 * s, w - pad_x, h * 0.38),
-                &brush_dim,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
-        }
+        for fw in flow_words {
+            let word_w = to_wide(&fw.text);
+            let rel_scale =
+                (((fw.font_size * fw.scale) as f32) / base_fmt_size.max(1.0)).clamp(0.15, 4.0);
+            let cx = fw.center_x as f32;
+            let cy = fw.center_y as f32;
+            let word_alpha = (fw.opacity as f32) * alpha;
+            if word_alpha <= 0.01 {
+                continue;
+            }
 
-        if let Some(cur) = cur_text {
-            let cw = to_wide(cur);
-            let cur_rect = rect_f(pad_x, h * 0.33, w - pad_x, h * 0.72);
-            self.rt.DrawText(
-                &cw,
-                &self.fmt_active,
-                &rect_f(
-                    cur_rect.left + 1.5 * s,
-                    cur_rect.top + 1.5 * s,
-                    cur_rect.right + 1.5 * s,
-                    cur_rect.bottom + 1.5 * s,
-                ),
-                &brush_shadow,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            let half_box_w = 0.5 * (w / rel_scale.max(0.25)).max(w);
+            let half_box_h = 80.0 * s;
 
-            // Smooth word-by-word highlight sweep across the active lyric line.
-            let progress = active_idx
-                .and_then(|i| self.lines.get(i))
-                .map(|line| active_line_progress(line, pos))
-                .unwrap_or(0.0);
-            let lead = (progress * 0.90 + 0.08).clamp(0.0, 1.0);
-            let edge = (lead + 0.14).clamp(0.0, 1.0);
-            let sweep_stops = [
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: color(1.0, 0.98, 0.97, 1.0 * alpha),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: lead,
-                    color: color(1.0, 0.76, 0.56, 1.0 * alpha),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: edge,
-                    color: color(0.88, 0.90, 0.98, 0.62 * alpha),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: color(0.84, 0.87, 0.95, 0.52 * alpha),
-                },
-            ];
-            if let Ok(stops) = self.rt.CreateGradientStopCollection(
-                &sweep_stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            ) {
-                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: D2D_POINT_2F { x: cur_rect.left, y: 0.0 },
-                    endPoint: D2D_POINT_2F { x: cur_rect.right, y: 0.0 },
-                };
-                if let Ok(sweep_brush) = self.rt.CreateLinearGradientBrush(&props, None, &stops) {
+            // Outgoing radial zoom-motion blur via multi-sample radial offset DrawText passes.
+            if fw.radial_streak_strength > 0.02 && !self.config.reduce_motion {
+                let dir_x = cx - vanish_x;
+                let dir_y = cy - vanish_y;
+                let streak = fw.radial_streak_strength as f32;
+                for step_i in 1..=5 {
+                    let frac = (step_i as f32) / 5.0;
+                    let sample_scale = rel_scale * (1.0 + 0.14 * frac * streak);
+                    let sx = cx + dir_x * (0.28 * frac * streak);
+                    let sy = cy + dir_y * (0.28 * frac * streak);
+                    let ghost_alpha = (word_alpha * streak * 0.32 * (1.0 - frac * 0.55)).clamp(0.0, 1.0);
+                    if ghost_alpha <= 0.008 {
+                        continue;
+                    }
+                    let m = Matrix3x2 {
+                        M11: sample_scale,
+                        M12: 0.0,
+                        M21: 0.0,
+                        M22: sample_scale,
+                        M31: sx * (1.0 - sample_scale),
+                        M32: sy * (1.0 - sample_scale),
+                    };
+                    self.rt.SetTransform(&m);
+                    flow_brush.SetColor(&color(1.0, 0.98, 0.88, ghost_alpha));
+                    let rect = rect_f(
+                        sx - half_box_w,
+                        sy - half_box_h,
+                        sx + half_box_w,
+                        sy + half_box_h,
+                    );
                     self.rt.DrawText(
-                        &cw,
+                        &word_w,
                         &self.fmt_active,
-                        &cur_rect,
-                        &sweep_brush,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        &rect,
+                        &flow_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
-                } else {
-                    self.rt.DrawText(
-                        &cw,
-                        &self.fmt_active,
-                        &cur_rect,
-                        &brush_white,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                        DWRITE_MEASURING_MODE_NATURAL,
-                    );
+                    self.rt.SetTransform(&identity_matrix());
                 }
-            } else {
+            }
+
+            let m = Matrix3x2 {
+                M11: rel_scale,
+                M12: 0.0,
+                M21: 0.0,
+                M22: rel_scale,
+                M31: cx * (1.0 - rel_scale),
+                M32: cy * (1.0 - rel_scale),
+            };
+            self.rt.SetTransform(&m);
+
+            let main_rect = rect_f(
+                cx - half_box_w,
+                cy - half_box_h,
+                cx + half_box_w,
+                cy + half_box_h,
+            );
+            if fw.depth_offset > -1.05 {
+                let sh_off = 1.6 * s / rel_scale.max(0.35);
+                brush_shadow.SetColor(&color(0.0, 0.0, 0.0, 0.52 * word_alpha));
                 self.rt.DrawText(
-                    &cw,
+                    &word_w,
                     &self.fmt_active,
-                    &cur_rect,
-                    &brush_white,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    &rect_f(
+                        main_rect.left + sh_off,
+                        main_rect.top + sh_off,
+                        main_rect.right + sh_off,
+                        main_rect.bottom + sh_off,
+                    ),
+                    &brush_shadow,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
                     DWRITE_MEASURING_MODE_NATURAL,
                 );
             }
-        }
 
-        if let Some(next) = next_text {
-            let nw = to_wide(next);
+            let tint = if fw.is_active {
+                color(1.0, 0.99, 0.96, word_alpha)
+            } else {
+                color(0.92, 0.94, 0.98, word_alpha)
+            };
+            flow_brush.SetColor(&tint);
             self.rt.DrawText(
-                &nw,
-                &self.fmt_side,
-                &rect_f(pad_x, h * 0.68, w - pad_x, h - 14.0 * s),
-                &brush_dim,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                &word_w,
+                &self.fmt_active,
+                &main_rect,
+                &flow_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
+            self.rt.SetTransform(&identity_matrix());
         }
     }
 }
@@ -1588,6 +1742,15 @@ pub fn run_overlay() -> Result<()> {
             fmt_side,
             fmt_meta,
             source_artwork: None,
+            sharp_artwork: None,
+            water_pair: None,
+            water_surface: WaterSurface::new(),
+            particle_field: ParticleField::new(),
+            water_scratch_bgra: Vec::new(),
+            water_last_phase: 0.0,
+            water_last_dims: (0, 0),
+            water_last_fullscreen: initial_fullscreen,
+            water_last_reduce_motion: false,
             current_backdrop: None,
             prev_backdrop: None,
         };

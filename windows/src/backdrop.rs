@@ -45,6 +45,53 @@ impl BackdropBuffer {
         }
         out
     }
+
+    /// Reconstructs a straight RGBA8 `BackdropBuffer` from premultiplied BGRA8 bytes.
+    pub fn from_premultiplied_bgra(width: usize, height: usize, bgra: &[u8]) -> Option<Self> {
+        let expected = width.checked_mul(height)?.checked_mul(4)?;
+        if width == 0 || height == 0 || bgra.len() < expected {
+            return None;
+        }
+        let mut rgba = Vec::with_capacity(expected);
+        for px in bgra[..expected].chunks_exact(4) {
+            let b = px[0];
+            let g = px[1];
+            let r = px[2];
+            let a = px[3];
+            if a == 255 {
+                rgba.push(r);
+                rgba.push(g);
+                rgba.push(b);
+                rgba.push(255);
+            } else if a == 0 {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let a16 = a as u16;
+                let ur = (((r as u16) * 255 + a16 / 2) / a16).min(255) as u8;
+                let ug = (((g as u16) * 255 + a16 / 2) / a16).min(255) as u8;
+                let ub = (((b as u16) * 255 + a16 / 2) / a16).min(255) as u8;
+                rgba.push(ur);
+                rgba.push(ug);
+                rgba.push(ub);
+                rgba.push(a);
+            }
+        }
+        Some(Self {
+            width,
+            height,
+            rgba,
+        })
+    }
+}
+
+/// Downscales an RGBA8 image to at most `max_dim` without blur for crisp liquid-lens sampling.
+pub fn make_sharp_backdrop(
+    src_rgba: &[u8],
+    src_w: usize,
+    src_h: usize,
+    max_dim: usize,
+) -> Option<BackdropBuffer> {
+    make_blurred_backdrop(src_rgba, src_w, src_h, max_dim, 0)
 }
 
 /// Downscales an RGBA8 image to at most `max_dim` on its longest side and applies a fast,

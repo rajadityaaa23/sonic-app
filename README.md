@@ -166,13 +166,13 @@ Download prebuilt releases directly from **[GitHub Releases](https://github.com/
 
 | Platform | Download | Notes |
 | :--- | :--- | :--- |
-| **macOS 15+ (Apple Silicon)** | **[Download `Sonic-macOS.dmg`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg)** | Drag `Sonic.app` into `Applications`. First launch: right-click → Open or **System Settings → Privacy & Security → Open Anyway**. |
+| **macOS 15+ (Universal)** | **[Download `Sonic-macOS.dmg`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-macOS.dmg)** | Universal (`arm64` + `x86_64`) build. Drag `Sonic.app` into `Applications`. First launch: right-click → Open or **System Settings → Privacy & Security → Open Anyway**. |
 | **Windows 10/11 (x64)** | **[Download `Sonic-Windows-x64.exe`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Windows-x64.exe)** | Standalone native Rust + Win32 + Direct2D lyrics overlay with SMTC detection, LRCLIB synced lyrics, blurred album backdrop, and system tray controls. See [Code signing policy](#code-signing-policy). *(Current releases are unsigned: SmartScreen → **More info → Run anyway**.)* |
 | **Both Devices (Install Guide)** | **[Download `Sonic-Install-Guide.zip`](https://github.com/rajadityaaa23/sonic-app/releases/latest/download/Sonic-Install-Guide.zip)** | Zip archive containing full step-by-step installation instructions for both macOS and Windows ([`docs/INSTALL.md`](docs/INSTALL.md)). |
 
 ### macOS (15+)
 
-**Build from source (Apple Silicon):**
+**Build from source (macOS 15+ — pass `SONIC_UNIVERSAL=1` for `arm64` + `x86_64`):**
 
 ```bash
 git clone https://github.com/rajadityaaa23/sonic-app.git
