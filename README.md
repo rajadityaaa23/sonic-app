@@ -303,7 +303,7 @@ build/Sonic.app/Contents/MacOS/Sonic --lyrics "Artist" "Song Title" 210
 # Render a single style frame at a specific timestamp (seconds)
 build/Sonic.app/Contents/MacOS/Sonic --render "Departure Board" out.png 11.4
 
-# Render the gallery window offscreen (views: none, size, font, clock, lockscreen, aesthetics, spotify, music, settings, about, whatsnew, shelf, onboarding*)
+# Render the gallery window offscreen (views: discover, library, lockscreen, typography, connections, youtube-guide, settings, whatsnew, onboarding*)
 build/Sonic.app/Contents/MacOS/Sonic --render-gallery out.png lockscreen
 
 # Render a single shelf tile
@@ -378,7 +378,7 @@ Sonic has no user accounts, no cookies, no analytics, and no telemetry. All lyri
     - **Player-provided album artwork URLs (HTTPS only)** — fetched via an ephemeral `URLSession` (e.g., Spotify CDN hosts) to extract palette colours and render the blurred backdrop.
     - **GitHub Releases** (`https://github.com/rajadityaaa23/sonic-app/releases/latest/download/appcast.xml`) — checked at runtime by Sparkle for app updates.
 - **Build-time dependency verification & runtime updates:** At **build time**, `build.sh` verifies the Sparkle 2.10.1 framework download against its pinned SHA-256 checksum. At **runtime**, macOS update checks use Sparkle with EdDSA signature verification (`SUPublicEDKey` in `Info.plist`), while Windows only checks GitHub Releases for a newer version link and never auto-downloads or auto-executes binaries.
-- **Minimal permissions:** On macOS, requests Automation permission only for the music player you choose (Spotify or Apple Music).
+- **Minimal permissions:** On macOS, requests Automation permission only for the music player you choose (Spotify, Apple Music, or Google Chrome for YouTube / YouTube Music).
 
 ---
 

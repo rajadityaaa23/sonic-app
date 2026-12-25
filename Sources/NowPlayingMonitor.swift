@@ -183,11 +183,11 @@ final class PlayerProbe {
     static func inspectChromeForYouTube() -> YouTubeProbeSnapshot {
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Player.youtube.bundleID) != nil
         guard installed else {
-            return YouTubeProbeSnapshot(installed: false, running: false, automation: .unknown)
+            return YouTubeProbeSnapshot(installed: false, running: false, automation: .unknown, checkedAt: Date())
         }
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: Player.youtube.bundleID).isEmpty
         guard running else {
-            return YouTubeProbeSnapshot(installed: true, running: false, automation: .unknown)
+            return YouTubeProbeSnapshot(installed: true, running: false, automation: .unknown, checkedAt: Date())
         }
 
         let automation: PlayerAccess
@@ -212,6 +212,7 @@ final class PlayerProbe {
         }
 
         // First locate window count and any YouTube / YouTube Music tab without running JS yet.
+        // Mirrors sampleChromeYouTube(): prefers music.youtube.com or youtube.com/watch over /shorts/.
         let tabScript = NSAppleScript(source: """
             with timeout of 2 seconds
                 tell application "Google Chrome"
@@ -220,18 +221,29 @@ final class PlayerProbe {
                     set sep to (ASCII character 31)
                     set activeT to active tab of front window
                     set activeURL to URL of activeT
-                    if activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" or activeURL contains "youtube.com/shorts" then
-                        return "TAB" & sep & activeURL
+                    if activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" then
+                        return "TAB" & sep & winCount & sep & activeURL
                     end if
                     repeat with w in windows
                         repeat with t in tabs of w
                             set u to URL of t
-                            if u contains "music.youtube.com" or u contains "youtube.com/watch" or u contains "youtube.com/shorts" then
-                                return "TAB" & sep & u
+                            if u contains "music.youtube.com" or u contains "youtube.com/watch" then
+                                return "TAB" & sep & winCount & sep & u
                             end if
                         end repeat
                     end repeat
-                    return "NO_TAB" & sep & activeURL
+                    if activeURL contains "youtube.com/shorts" then
+                        return "SHORTS" & sep & winCount & sep & activeURL
+                    end if
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            set u to URL of t
+                            if u contains "youtube.com/shorts" then
+                                return "SHORTS" & sep & winCount & sep & u
+                            end if
+                        end repeat
+                    end repeat
+                    return "NO_TAB" & sep & winCount & sep & activeURL
                 end tell
             end timeout
             """)
@@ -261,10 +273,12 @@ final class PlayerProbe {
         }
 
         let tabParts = tabReply.components(separatedBy: fieldSeparator)
-        let hasYouTubeTab = tabParts.first == "TAB"
-        let matchedURL = tabParts.count > 1 ? tabParts[1] : ""
+        let tabKind = tabParts.first ?? "NO_TAB"
+        let hasYouTubeTab = tabKind == "TAB" || tabKind == "SHORTS"
+        let windowCount = tabParts.count > 1 ? max(1, Int(tabParts[1]) ?? 1) : 1
+        let matchedURL = tabParts.count > 2 ? tabParts[2] : ""
 
-        // Verify JavaScript from Apple Events against a real tab (preferring the YouTube tab if present).
+        // Verify JavaScript from Apple Events against a real tab (preferring watch/music over Shorts).
         let jsProbe = #"""
         (() => {
           const p = location.pathname || "";
@@ -300,19 +314,40 @@ final class PlayerProbe {
         let jsScriptSource = """
             with timeout of 2 seconds
                 tell application "Google Chrome"
-                    set targetTab to active tab of front window
-                    set activeURL to URL of targetTab
-                    if not (activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" or activeURL contains "youtube.com/shorts") then
+                    set activeT to active tab of front window
+                    set activeURL to URL of activeT
+                    set targetTab to missing value
+                    if activeURL contains "music.youtube.com" or activeURL contains "youtube.com/watch" then
+                        set targetTab to activeT
+                    end if
+                    if targetTab is missing value then
                         repeat with w in windows
                             repeat with t in tabs of w
                                 set u to URL of t
-                                if u contains "music.youtube.com" or u contains "youtube.com/watch" or u contains "youtube.com/shorts" then
+                                if u contains "music.youtube.com" or u contains "youtube.com/watch" then
                                     set targetTab to t
                                     exit repeat
                                 end if
                             end repeat
+                            if targetTab is not missing value then exit repeat
                         end repeat
                     end if
+                    if targetTab is missing value and activeURL contains "youtube.com/shorts" then
+                        set targetTab to activeT
+                    end if
+                    if targetTab is missing value then
+                        repeat with w in windows
+                            repeat with t in tabs of w
+                                set u to URL of t
+                                if u contains "youtube.com/shorts" then
+                                    set targetTab to t
+                                    exit repeat
+                                end if
+                            end repeat
+                            if targetTab is not missing value then exit repeat
+                        end repeat
+                    end if
+                    if targetTab is missing value then set targetTab to activeT
                     return execute targetTab javascript "\(escapedJS)"
                 end tell
             end timeout
@@ -327,7 +362,7 @@ final class PlayerProbe {
                 installed: true,
                 running: true,
                 automation: automation,
-                windowCount: 1,
+                windowCount: windowCount,
                 chromeJS: jsDisabled ? .disabled : .error,
                 tabURL: matchedURL.isEmpty ? nil : matchedURL,
                 hasYouTubeTab: hasYouTubeTab,
@@ -342,7 +377,7 @@ final class PlayerProbe {
                 installed: true,
                 running: true,
                 automation: automation,
-                windowCount: 1,
+                windowCount: windowCount,
                 chromeJS: .enabled,
                 tabURL: matchedURL.isEmpty ? nil : matchedURL,
                 hasYouTubeTab: hasYouTubeTab,
@@ -362,7 +397,7 @@ final class PlayerProbe {
             installed: true,
             running: true,
             automation: automation,
-            windowCount: 1,
+            windowCount: windowCount,
             chromeJS: .enabled,
             tabURL: matchedURL.isEmpty ? nil : matchedURL,
             hasYouTubeTab: hasYouTubeTab,

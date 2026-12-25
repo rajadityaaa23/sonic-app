@@ -616,7 +616,7 @@ struct YouTubeGuideView: View {
                 ruleRow("Ignored automatically", "YouTube Shorts (/shorts/), home/search browse pages, and active video ads (.ad-showing / .ad-interrupting).")
                 ruleRow("Player priority", "Sonic follows whichever player is currently playing. If multiple are playing at once, priority is Spotify → Apple Music → YouTube.")
                 ruleRow("Error -1743", "macOS Automation permission is denied. Enable Google Chrome under Sonic in Privacy & Security › Automation.")
-                ruleRow("Error -1744", "macOS has not asked for Automation consent yet. Click Ask Permission Again above.")
+                ruleRow("Error -1744", "macOS has not asked for Automation consent yet. Click Reset Permission above (or Allow Permission on step 3).")
                 ruleRow("Error 12", "Chrome's View › Developer › Allow JavaScript from Apple Events toggle is off. Enable it once and click Verify Now.")
                 ruleRow("Privacy", "All tab inspection stays local via AppleScript. Sonic never reads cookies, history, passwords, or non-YouTube pages.")
             }
