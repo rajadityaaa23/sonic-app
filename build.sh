@@ -22,8 +22,18 @@ if [ ! -d "$SPARKLE_DIR/Sparkle.framework" ]; then
 fi
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic" \
-    -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+if [ "${SONIC_UNIVERSAL:-0}" = "1" ]; then
+    echo "Building Universal macOS binary (arm64 + x86_64)"
+    swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic-arm64" \
+        -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+    swiftc -O -swift-version 5 -target x86_64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic-x86_64" \
+        -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+    lipo -create -output "$APP/Contents/MacOS/Sonic" "$APP/Contents/MacOS/Sonic-arm64" "$APP/Contents/MacOS/Sonic-x86_64"
+    rm -f "$APP/Contents/MacOS/Sonic-arm64" "$APP/Contents/MacOS/Sonic-x86_64"
+else
+    swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Sonic" \
+        -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks
+fi
 cp Info.plist "$APP/Contents/Info.plist"
 # The app icon and the menu-bar mark (made by design/logo/quatrain_variations.swift --icon).
 cp Resources/Sonic.icns Resources/SonicMenuBar.png Resources/SonicMenuBar@2x.png "$APP/Contents/Resources/"

@@ -61,6 +61,8 @@ jobs:
           echo "Imported signing certificate into temporary keychain."
 
       - name: Build and self-check Sonic.app
+        env:
+          SONIC_UNIVERSAL: "1"
         run: ./build.sh
 
       - name: Package Sonic .dmg

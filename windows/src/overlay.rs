@@ -39,15 +39,17 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadIconW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, HWND_TOPMOST,
-    IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-    ULW_ALPHA, WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongW,
+    GetWindowRect, KillTimer, LoadIconW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongW, SetWindowPos, ShowWindow, TrackPopupMenu,
+    TranslateMessage, UpdateLayeredWindow, GWL_EXSTYLE, HICON, HTCAPTION, HWND_TOPMOST,
+    IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP,
+    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_EXITSIZEMOVE,
+    WM_LBUTTONUP, WM_NCHITTEST, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::config::AppConfig;
@@ -69,10 +71,59 @@ const MENU_UPDATE_AVAILABLE: usize = 1000;
 const MENU_TOGGLE_VISIBLE: usize = 1001;
 const MENU_TOGGLE_FULLSCREEN: usize = 1002;
 const MENU_TOGGLE_BACKDROP: usize = 1003;
+const MENU_TOGGLE_REPOSITION: usize = 1006;
 const MENU_RESET_POSITION: usize = 1004;
 const MENU_QUIT: usize = 1005;
 
 const CARD_RADIUS: f32 = 24.0;
+const SONIC_ICO: &[u8] = include_bytes!("../Sonic.ico");
+
+/// Extracts the best matching PNG-in-ICO entry (`target_px` square) and builds an `HICON`.
+unsafe fn load_embedded_icon(target_px: u8) -> Option<HICON> {
+    if SONIC_ICO.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([SONIC_ICO[4], SONIC_ICO[5]]) as usize;
+    if SONIC_ICO.len() < 6 + count * 16 || count == 0 {
+        return None;
+    }
+    let mut best: Option<(usize, usize, i32)> = None;
+    for i in 0..count {
+        let e = 6 + i * 16;
+        let w = if SONIC_ICO[e] == 0 { 256i32 } else { SONIC_ICO[e] as i32 };
+        let size = u32::from_le_bytes([SONIC_ICO[e + 8], SONIC_ICO[e + 9], SONIC_ICO[e + 10], SONIC_ICO[e + 11]]) as usize;
+        let offset = u32::from_le_bytes([SONIC_ICO[e + 12], SONIC_ICO[e + 13], SONIC_ICO[e + 14], SONIC_ICO[e + 15]]) as usize;
+        if offset.saturating_add(size) > SONIC_ICO.len() || size == 0 {
+            continue;
+        }
+        let dist = (w - target_px as i32).abs();
+        if best.map(|b| dist < b.2).unwrap_or(true) {
+            best = Some((offset, size, dist));
+        }
+    }
+    let (offset, size, _) = best?;
+    let slice = &SONIC_ICO[offset..offset + size];
+    CreateIconFromResourceEx(
+        slice,
+        true,
+        0x00030000,
+        target_px as i32,
+        target_px as i32,
+        Default::default(),
+    )
+    .ok()
+}
+
+/// Computes normalized progress `[0.0, 1.0]` across the active lyric line using per-word timings.
+fn active_line_progress(line: &LyricLine, pos_secs: f64) -> f32 {
+    if let (Some(first), Some(last)) = (line.words.first(), line.words.last()) {
+        let start = first.start_secs;
+        let end = (last.start_secs + last.duration_secs.max(0.08)).max(start + 0.15);
+        return ((pos_secs - start) / (end - start)).clamp(0.0, 1.0) as f32;
+    }
+    let dur = (line.end_secs - line.start_secs).max(0.25);
+    ((pos_secs - line.start_secs) / dur).clamp(0.0, 1.0) as f32
+}
 
 struct DibSurface {
     mem_dc: HDC,
@@ -139,6 +190,7 @@ struct AppState {
     config: AppConfig,
     visible: bool,
     fullscreen: bool,
+    repositioning: bool,
 
     // Placement & DPI
     dpi_scale: f32,
@@ -458,6 +510,10 @@ impl AppState {
             self.kill_idle_timer();
             return;
         }
+        if self.repositioning {
+            self.kill_idle_timer();
+            return;
+        }
         let is_playing = self.track.as_ref().map(|t| t.is_playing).unwrap_or(false);
         let animating_alpha = (self.overlay_alpha - self.target_alpha).abs() > 0.005;
         let animating_backdrop = self.backdrop_fade < 0.999;
@@ -517,10 +573,74 @@ impl AppState {
         self.reset_position();
     }
 
+    unsafe fn set_repositioning(&mut self, enabled: bool) {
+        self.repositioning = enabled;
+        let ex = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32;
+        let updated = if enabled {
+            ex & !WS_EX_TRANSPARENT.0
+        } else {
+            ex | WS_EX_TRANSPARENT.0
+        };
+        SetWindowLongW(self.hwnd, GWL_EXSTYLE, updated as i32);
+        let _ = SetWindowPos(
+            self.hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+        if enabled {
+            self.visible = true;
+            self.fullscreen = false;
+            self.overlay_alpha = 1.0;
+            self.target_alpha = 1.0;
+            self.kill_idle_timer();
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            self.render();
+        } else {
+            self.save_position_offset();
+            if self.track.as_ref().map(|t| t.is_playing).unwrap_or(false) {
+                self.kill_idle_timer();
+            } else {
+                self.start_idle_timer();
+            }
+            if self.visible {
+                self.render();
+            }
+        }
+        self.sync_timers_with_state();
+    }
+
+    unsafe fn save_position_offset(&mut self) {
+        if self.fullscreen {
+            return;
+        }
+        let mut rc = RECT::default();
+        if GetWindowRect(self.hwnd, &mut rc).is_ok() {
+            let cur_pt = POINT {
+                x: (rc.left + rc.right) / 2,
+                y: (rc.top + rc.bottom) / 2,
+            };
+            let (base_x, base_y, _, _) = compute_overlay_rect(cur_pt, false, self.dpi_scale);
+            self.win_x = rc.left;
+            self.win_y = rc.top;
+            self.config.offset_x = rc.left - base_x;
+            self.config.offset_y = rc.top - base_y;
+            self.config.save();
+        }
+    }
+
     unsafe fn reset_position(&mut self) {
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        let (x, y, w, h) = compute_overlay_rect(cursor, self.fullscreen, self.dpi_scale);
+        let (base_x, base_y, w, h) = compute_overlay_rect(cursor, self.fullscreen, self.dpi_scale);
+        let (x, y) = if self.fullscreen {
+            (base_x, base_y)
+        } else {
+            (base_x + self.config.offset_x, base_y + self.config.offset_y)
+        };
 
         let size_changed = w != self.win_w || h != self.win_h;
         if size_changed {
@@ -774,6 +894,38 @@ impl AppState {
             return;
         };
 
+        if self.repositioning {
+            let meta_w = to_wide("DRAG TO MOVE  •  RIGHT-CLICK TRAY TO LOCK");
+            self.rt.DrawText(
+                &meta_w,
+                &self.fmt_meta,
+                &rect_f(pad_x, 12.0 * s, w - pad_x, 34.0 * s),
+                &brush_meta,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            let title_w = to_wide("Position Sonic");
+            let title_rect = rect_f(pad_x, h * 0.28, w - pad_x, h * 0.64);
+            self.rt.DrawText(
+                &title_w,
+                &self.fmt_active,
+                &title_rect,
+                &brush_white,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            let sub_w = to_wide("Drag anywhere on this card, then choose Lock Position in the tray");
+            self.rt.DrawText(
+                &sub_w,
+                &self.fmt_side,
+                &rect_f(pad_x, h * 0.62, w - pad_x, h - 18.0 * s),
+                &brush_dim,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+            return;
+        }
+
         let Some(ref track) = self.track else {
             let meta_w = to_wide("SONIC  •  READY");
             self.rt.DrawText(
@@ -924,14 +1076,70 @@ impl AppState {
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
-            self.rt.DrawText(
-                &cw,
-                &self.fmt_active,
-                &cur_rect,
-                &brush_white,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+
+            // Smooth word-by-word highlight sweep across the active lyric line.
+            let progress = active_idx
+                .and_then(|i| self.lines.get(i))
+                .map(|line| active_line_progress(line, pos))
+                .unwrap_or(0.0);
+            let lead = (progress * 0.90 + 0.08).clamp(0.0, 1.0);
+            let edge = (lead + 0.14).clamp(0.0, 1.0);
+            let sweep_stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color(1.0, 0.98, 0.97, 1.0 * alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: lead,
+                    color: color(1.0, 0.76, 0.56, 1.0 * alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: edge,
+                    color: color(0.88, 0.90, 0.98, 0.62 * alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color(0.84, 0.87, 0.95, 0.52 * alpha),
+                },
+            ];
+            if let Ok(stops) = self.rt.CreateGradientStopCollection(
+                &sweep_stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: D2D_POINT_2F { x: cur_rect.left, y: 0.0 },
+                    endPoint: D2D_POINT_2F { x: cur_rect.right, y: 0.0 },
+                };
+                if let Ok(sweep_brush) = self.rt.CreateLinearGradientBrush(&props, None, &stops) {
+                    self.rt.DrawText(
+                        &cw,
+                        &self.fmt_active,
+                        &cur_rect,
+                        &sweep_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                } else {
+                    self.rt.DrawText(
+                        &cw,
+                        &self.fmt_active,
+                        &cur_rect,
+                        &brush_white,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
+            } else {
+                self.rt.DrawText(
+                    &cw,
+                    &self.fmt_active,
+                    &cur_rect,
+                    &brush_white,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
         }
 
         if let Some(next) = next_text {
@@ -969,13 +1177,16 @@ unsafe fn create_text_format(
 }
 
 unsafe fn add_tray_icon(hwnd: HWND) {
+    let icon = load_embedded_icon(32)
+        .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
+        .unwrap_or_default();
     let mut nid = NOTIFYICONDATAW {
         cbSize: core::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
         uID: TRAY_ICON_ID,
         uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
         uCallbackMessage: WM_APP_TRAY,
-        hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+        hIcon: icon,
         ..Default::default()
     };
     let tip: Vec<u16> = "Sonic — Synced Lyrics".encode_utf16().collect();
@@ -1001,6 +1212,7 @@ unsafe fn show_tray_menu(
     visible: bool,
     fullscreen: bool,
     backdrop_on: bool,
+    repositioning: bool,
     update_version: Option<&str>,
 ) {
     let Ok(menu) = CreatePopupMenu() else {
@@ -1025,6 +1237,14 @@ unsafe fn show_tray_menu(
 
     let bg_flags = MF_STRING | if backdrop_on { MF_CHECKED } else { MF_UNCHECKED };
     let _ = AppendMenuW(menu, bg_flags, MENU_TOGGLE_BACKDROP, w!("Album Cover Backdrop"));
+
+    let drag_label = if repositioning {
+        w!("Lock Position")
+    } else {
+        w!("Drag Position")
+    };
+    let drag_flags = MF_STRING | if repositioning { MF_CHECKED } else { MF_UNCHECKED };
+    let _ = AppendMenuW(menu, drag_flags, MENU_TOGGLE_REPOSITION, drag_label);
 
     let _ = AppendMenuW(menu, MF_STRING, MENU_RESET_POSITION, w!("Reset Position"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -1064,6 +1284,26 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         };
                         for snap in drained {
                             state.apply_snapshot(snap);
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_NCHITTEST => {
+                let dragging = APP_STATE.with(|cell| {
+                    cell.borrow().as_ref().map(|s| s.repositioning).unwrap_or(false)
+                });
+                if dragging {
+                    LRESULT(HTCAPTION as isize)
+                } else {
+                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                }
+            }
+            WM_EXITSIZEMOVE => {
+                APP_STATE.with(|cell| {
+                    if let Some(state) = cell.borrow_mut().as_mut() {
+                        if state.repositioning {
+                            state.save_position_offset();
                         }
                     }
                 });
@@ -1127,16 +1367,16 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                     });
                 } else if evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU {
-                    let (vis, fs, bg, upd) = APP_STATE.with(|cell| {
+                    let (vis, fs, bg, rep, upd) = APP_STATE.with(|cell| {
                         cell.borrow()
                             .as_ref()
                             .map(|s| {
                                 let ver = s.update_available.lock().ok().and_then(|g| g.clone());
-                                (s.visible, s.fullscreen, s.config.album_backdrop, ver)
+                                (s.visible, s.fullscreen, s.config.album_backdrop, s.repositioning, ver)
                             })
-                            .unwrap_or((true, false, true, None))
+                            .unwrap_or((true, false, true, false, None))
                     });
-                    show_tray_menu(hwnd, vis, fs, bg, upd.as_deref());
+                    show_tray_menu(hwnd, vis, fs, bg, rep, upd.as_deref());
                 }
                 LRESULT(0)
             }
@@ -1189,9 +1429,20 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             }
                         });
                     }
+                    MENU_TOGGLE_REPOSITION => {
+                        APP_STATE.with(|cell| {
+                            if let Some(state) = cell.borrow_mut().as_mut() {
+                                let next = !state.repositioning;
+                                state.set_repositioning(next);
+                            }
+                        });
+                    }
                     MENU_RESET_POSITION => {
                         APP_STATE.with(|cell| {
                             if let Some(state) = cell.borrow_mut().as_mut() {
+                                state.config.offset_x = 0;
+                                state.config.offset_y = 0;
+                                state.config.save();
                                 state.reset_position();
                             }
                         });
@@ -1228,9 +1479,13 @@ pub fn run_overlay() -> Result<()> {
 
         let hinstance = GetModuleHandleW(None)?;
         let class_name = w!("SonicLyricsOverlay");
+        let class_icon = load_embedded_icon(48)
+            .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
+            .unwrap_or_default();
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinstance.into(),
+            hIcon: class_icon,
             lpszClassName: class_name,
             ..Default::default()
         };
@@ -1265,7 +1520,12 @@ pub fn run_overlay() -> Result<()> {
         )?;
         let win_dpi = GetDpiForWindow(hwnd);
         let dpi_scale = (win_dpi.max(96) as f32 / 96.0).clamp(1.0, 3.0);
-        let (x, y, w, h) = compute_overlay_rect(POINT { x: 0, y: 0 }, initial_fullscreen, dpi_scale);
+        let (base_x, base_y, w, h) = compute_overlay_rect(POINT { x: 0, y: 0 }, initial_fullscreen, dpi_scale);
+        let (x, y) = if initial_fullscreen {
+            (base_x, base_y)
+        } else {
+            (base_x + config.offset_x, base_y + config.offset_y)
+        };
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
 
         // Initialize Direct2D & DirectWrite
@@ -1303,6 +1563,7 @@ pub fn run_overlay() -> Result<()> {
             config,
             visible: true,
             fullscreen: initial_fullscreen,
+            repositioning: false,
             dpi_scale,
             win_x: x,
             win_y: y,

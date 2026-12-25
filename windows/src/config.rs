@@ -10,6 +10,8 @@ pub struct AppConfig {
     pub ambient_mode_fullscreen: bool,
     pub idle_fade_seconds: f64,
     pub reduce_motion: bool,
+    pub offset_x: i32,
+    pub offset_y: i32,
 }
 
 impl Default for AppConfig {
@@ -21,6 +23,8 @@ impl Default for AppConfig {
             ambient_mode_fullscreen: false,
             idle_fade_seconds: 5.0,
             reduce_motion: false,
+            offset_x: 0,
+            offset_y: 0,
         }
     }
 }
@@ -57,13 +61,15 @@ impl AppConfig {
     /// Serializes settings to a compact, human-readable JSON document without extra crates.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"album_backdrop\": {},\n  \"backdrop_opacity\": {:.3},\n  \"backdrop_blur_radius\": {},\n  \"ambient_mode_fullscreen\": {},\n  \"idle_fade_seconds\": {:.2},\n  \"reduce_motion\": {}\n}}\n",
+            "{{\n  \"album_backdrop\": {},\n  \"backdrop_opacity\": {:.3},\n  \"backdrop_blur_radius\": {},\n  \"ambient_mode_fullscreen\": {},\n  \"idle_fade_seconds\": {:.2},\n  \"reduce_motion\": {},\n  \"offset_x\": {},\n  \"offset_y\": {}\n}}\n",
             self.album_backdrop,
             self.backdrop_opacity.clamp(0.0, 1.0),
             self.backdrop_blur_radius.clamp(0, 24),
             self.ambient_mode_fullscreen,
             self.idle_fade_seconds.clamp(0.5, 60.0),
             self.reduce_motion,
+            self.offset_x.clamp(-8000, 8000),
+            self.offset_y.clamp(-8000, 8000),
         )
     }
 
@@ -87,6 +93,12 @@ impl AppConfig {
         }
         if let Some(v) = extract_bool(json, "reduce_motion") {
             cfg.reduce_motion = v;
+        }
+        if let Some(v) = extract_number(json, "offset_x") {
+            cfg.offset_x = (v.round() as i32).clamp(-8000, 8000);
+        }
+        if let Some(v) = extract_number(json, "offset_y") {
+            cfg.offset_y = (v.round() as i32).clamp(-8000, 8000);
         }
         cfg
     }
@@ -132,16 +144,20 @@ mod tests {
             ambient_mode_fullscreen: true,
             idle_fade_seconds: 8.5,
             reduce_motion: true,
+            offset_x: 120,
+            offset_y: -45,
         };
         let parsed = AppConfig::from_json(&cfg.to_json());
         assert_eq!(parsed, cfg);
 
         let clamped = AppConfig::from_json(
-            r#"{"backdrop_opacity": 9.0, "backdrop_blur_radius": 99, "idle_fade_seconds": 0.0}"#,
+            r#"{"backdrop_opacity": 9.0, "backdrop_blur_radius": 99, "idle_fade_seconds": 0.0, "offset_x": 99999, "offset_y": -99999}"#,
         );
         assert!((clamped.backdrop_opacity - 1.0).abs() < 1e-6);
         assert_eq!(clamped.backdrop_blur_radius, 24);
         assert!((clamped.idle_fade_seconds - 0.5).abs() < 1e-6);
+        assert_eq!(clamped.offset_x, 8000);
+        assert_eq!(clamped.offset_y, -8000);
         assert!(clamped.album_backdrop);
     }
 }
