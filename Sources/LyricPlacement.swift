@@ -209,7 +209,9 @@ private final class PlacementCard: NSView {
         glass.style = .regular
         glass.cornerRadius = cornerRadius
         glass.tintColor = NSColor(srgbRed: 0.06, green: 0.07, blue: 0.11, alpha: 0.36)
-        glass.effectIsInteractive = true
+        if glass.responds(to: NSSelectorFromString("setEffectIsInteractive:")) {
+            glass.setValue(true, forKey: "effectIsInteractive")
+        }
         glass.contentView = content
 
         let container = NSGlassEffectContainerView()

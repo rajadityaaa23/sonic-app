@@ -313,6 +313,24 @@ final class YouTubeSetupChecker: ObservableObject {
             }
         }
     }
+
+    /// Privacy-safe sample report used during offscreen gallery renders (`watchPlayers == false`)
+    /// so headless screenshots never probe or capture live browser tabs.
+    func showPreviewReport() {
+        let sample = YouTubeProbeSnapshot(
+            installed: true,
+            running: true,
+            automation: .allowed,
+            windowCount: 1,
+            chromeJS: .disabled,
+            tabURL: "https://music.youtube.com/",
+            hasYouTubeTab: true,
+            rawError: "12: Google Chrome got an error: Executing JavaScript through AppleScript is turned off. To turn it on, from the menu bar, go to View > Developer > Allow JavaScript from Apple Events.",
+            checkedAt: Date()
+        )
+        report = YouTubeSetupVerifier.evaluate(sample)
+        isChecking = false
+    }
 }
 
 /// Full-page YouTube & Chrome Setup Guide and live verification section inside Sonic Studio.
@@ -340,7 +358,11 @@ struct YouTubeGuideView: View {
         .padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
-            if checker.report.overall == .idle && !checker.isChecking {
+            if !model.watchesPlayers {
+                if checker.report.overall == .idle {
+                    checker.showPreviewReport()
+                }
+            } else if checker.report.overall == .idle && !checker.isChecking {
                 checker.verifyNow()
             }
         }

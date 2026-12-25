@@ -208,7 +208,7 @@ final class GalleryModel: ObservableObject {
     private var whatsNewPending = false
     @Published private(set) var onboardingStep = OnboardingStep.welcome
     private var scrollEnd: DispatchWorkItem?
-    private let watchesPlayers: Bool
+    let watchesPlayers: Bool
     private var isShutDown = false
 
     init(settings: AppSettings, engine: LyricEngine, monitor: NowPlayingMonitor, playerLink: PlayerLink, updater: AppUpdater? = nil,
