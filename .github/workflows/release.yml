@@ -180,7 +180,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\sonic.exe dist\Sonic-Windows-x64.exe
-          Get-Item dist\Sonic-Windows-x64.exe | Select-Object Name, Length
+          $item = Get-Item dist\Sonic-Windows-x64.exe
+          $item | Select-Object Name, Length
+          $item.VersionInfo | Select-Object ProductName, ProductVersion, FileVersion, FileDescription, CompanyName, LegalCopyright, OriginalFilename, InternalName | Format-List
 
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v7

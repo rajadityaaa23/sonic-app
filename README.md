@@ -281,25 +281,25 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ### Privacy policy
 
-Sonic has no user accounts, no cookies, no analytics, and no telemetry. All lyric animations, album-cover processing, and clock rendering run locally on your device. Sonic only makes the following outbound HTTPS requests to provide core functionality:
-
-- **Windows (`windows/src/`):**
-  - **LRCLIB** (`https://lrclib.net/`) — sends the current track's title, artist, and duration to `/api/get` and `/api/search` to fetch time-synced lyrics.
-  - **GitHub Releases API** (`https://api.github.com/`) — checks for newer releases of `rajadityaaa23/sonic-app`.
-- **macOS (`Sources/`):**
-  - **NetEase Cloud Music** (`https://music.163.com/`) — sends the current track's title, artist, and duration to `/api/search/get` and `/api/song/lyric/v1` to fetch time-synced lyrics.
-  - **LRCLIB** (`https://lrclib.net/`) — fallback lyric search (`/api/search`) using the current track's title, artist, and duration.
-  - **Player-provided album artwork URLs (HTTPS only)** — fetched via an ephemeral `URLSession` (e.g., Spotify CDN hosts) to extract palette colours and render the blurred backdrop.
-  - **GitHub Releases** (`https://github.com/rajadityaaa23/sonic-app/releases/latest/download/appcast.xml`) — checked by Sparkle for app updates.
+Sonic has no user accounts, no cookies, no analytics, and no telemetry. All lyric animations, album-cover processing, and clock rendering run locally on your device. For the full list of outbound HTTPS endpoints and what data is sent, see [Privacy & Security](#privacy--security).
 
 ---
 
 ## Privacy & Security
 
-- **Local-first rendering:** All lyrics animations, album cover blurring, and clock rendering run 100% locally on your GPU/CPU.
-- **No telemetry or accounts:** Sonic has no analytics SDK, no tracking, and no sign-in requirement.
-- **Verified updates:** Sparkle update archives are pinned by version and SHA-256 checksum during build.
-- **Minimal permissions:** Requests Automation permission only for the music player you choose (Spotify or Apple Music).
+- **Local-first rendering:** All lyrics animations, album-cover blurring, and clock rendering run 100% locally on your GPU/CPU.
+- **No accounts, cookies, or telemetry:** Sonic has no analytics SDK, no tracking, no cookies, and no sign-in requirement.
+- **Outbound network requests (HTTPS only):**
+  - **Windows (`windows/src/`):**
+    - **LRCLIB** (`https://lrclib.net/api/get`, `https://lrclib.net/api/search`) — sends the current track's title, artist, and duration to fetch time-synced lyrics.
+    - **GitHub Releases API** (`https://api.github.com/`) — checks for newer releases of `rajadityaaa23/sonic-app`.
+  - **macOS (`Sources/`):**
+    - **NetEase Cloud Music** (`https://music.163.com/api/search/get`, `https://music.163.com/api/song/lyric/v1`) — sends the current track's title, artist, and duration to fetch time-synced lyrics.
+    - **LRCLIB** (`https://lrclib.net/api/search`) — fallback lyric search using the current track's title, artist, and duration.
+    - **Player-provided album artwork URLs (HTTPS only)** — fetched via an ephemeral `URLSession` (e.g., Spotify CDN hosts) to extract palette colours and render the blurred backdrop.
+    - **GitHub Releases** (`https://github.com/rajadityaaa23/sonic-app/releases/latest/download/appcast.xml`) — checked at runtime by Sparkle for app updates.
+- **Build-time dependency verification & runtime updates:** At **build time**, `build.sh` verifies the Sparkle 2.10.1 framework download against its pinned SHA-256 checksum. At **runtime**, macOS update checks use Sparkle with EdDSA signature verification (`SUPublicEDKey` in `Info.plist`), while Windows only checks GitHub Releases for a newer version link and never auto-downloads or auto-executes binaries.
+- **Minimal permissions:** On macOS, requests Automation permission only for the music player you choose (Spotify or Apple Music).
 
 ---
 

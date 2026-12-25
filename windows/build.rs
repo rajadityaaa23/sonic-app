@@ -4,6 +4,7 @@ fn main() {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
             let mut res = winresource::WindowsResource::new();
             res.set("ProductName", "Sonic")
+                .set("ProductVersion", env!("CARGO_PKG_VERSION"))
                 .set(
                     "FileDescription",
                     "Sonic — Time-synced lyrics and album-cover ambience overlay",
