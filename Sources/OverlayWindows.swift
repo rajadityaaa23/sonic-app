@@ -7,6 +7,7 @@ final class LockScreenSpace {
     // kSLSSpaceAbsoluteLevelNotificationCenterAtScreenLock
     private static let lockScreenLevel: Int32 = 400
     private static let moveWindowFlags: Int32 = 7
+    private(set) static var isAvailable = false
 
     // The functions are undocumented, so there is no header to check these signatures against.
     private typealias MainConnection = @convention(c) () -> Int32
@@ -26,13 +27,22 @@ final class LockScreenSpace {
               let spaceCreate = dlsym(skyLight, "SLSSpaceCreate"),
               let spaceSetLevel = dlsym(skyLight, "SLSSpaceSetAbsoluteLevel"),
               let showSpaces = dlsym(skyLight, "SLSShowSpaces"),
-              let addWindows = dlsym(skyLight, "SLSSpaceAddWindowsAndRemoveFromSpaces") else { return nil }
+              let addWindows = dlsym(skyLight, "SLSSpaceAddWindowsAndRemoveFromSpaces") else {
+            log("lock screen: SkyLight symbols unavailable; falling back to desktop overlay only")
+            Self.isAvailable = false
+            return nil
+        }
         connection = unsafeBitCast(mainConnection, to: MainConnection.self)()
         space = unsafeBitCast(spaceCreate, to: SpaceCreate.self)(connection, 1, 0)
-        guard space != 0 else { return nil }
+        guard space != 0 else {
+            log("lock screen: SLSSpaceCreate returned 0; falling back to desktop overlay only")
+            Self.isAvailable = false
+            return nil
+        }
         _ = unsafeBitCast(spaceSetLevel, to: SpaceSetLevel.self)(connection, space, Self.lockScreenLevel)
         self.showSpaces = unsafeBitCast(showSpaces, to: ShowSpaces.self)
         self.addWindows = unsafeBitCast(addWindows, to: AddWindows.self)
+        Self.isAvailable = true
     }
 
     func adopt(_ window: NSWindow) {

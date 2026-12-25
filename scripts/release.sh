@@ -106,11 +106,19 @@ rm -P "$keydir/key"
 
 # 4. The update feed Sparkle reads (SUFeedURL points at the latest release's copy of this file).
 python3 -I - "$OUT/appcast.xml" "$VERSION" "$BUILD" "$MIN_SYSTEM" "$REPO" "$SIGNATURE" "$NOTES" <<'EOF'
-import sys
+import re, sys
 from email.utils import formatdate
 from html import escape
+
+def md_inline(text: str) -> str:
+    s = escape(text)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", s)
+    return s
+
 path, version, build, min_system, repo, signature, notes = sys.argv[1:]
-items = "".join(f"<li>{escape(line[2:].strip())}</li>" for line in notes.splitlines() if line.startswith(("- ", "* ")))
+items = "".join(f"<li>{md_inline(line[2:].strip())}</li>" for line in notes.splitlines() if line.startswith(("- ", "* ")))
 url = f"https://github.com/{repo}/releases/download/v{version}/Sonic-{version}.dmg"
 feed = f"""<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">

@@ -38,6 +38,28 @@ jobs:
       - name: Toolchain
         run: swiftc --version && xcrun --show-sdk-version
 
+      - name: Import macOS signing certificate (when configured)
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "${MACOS_CERT_P12:-}" ] || [ -z "${MACOS_CERT_PASSWORD:-}" ]; then
+            echo "No MACOS_CERT_P12 secret configured; build.sh will sign ad hoc."
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/sonic-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/sonic-cert.p12"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          rm -f "$CERT_PATH"
+          echo "Imported signing certificate into temporary keychain."
+
       - name: Build and self-check Sonic.app
         run: ./build.sh
 
@@ -58,11 +80,70 @@ jobs:
           cp "$DMG" "dist/Sonic-macOS.dmg"
           ls -lh "$DMG" "dist/Sonic-macOS.dmg"
 
+      - name: Generate signed appcast.xml (when SPARKLE_ED_PRIVATE_KEY is configured)
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]; then
+            echo "No SPARKLE_ED_PRIVATE_KEY secret configured; skipping appcast.xml generation."
+            exit 0
+          fi
+          VERSION="${{ steps.meta.outputs.version }}"
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+          MIN_SYSTEM=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" Info.plist)
+          SPARKLE_BIN="Vendor/Sparkle-$(sed -n 's/^SPARKLE_VERSION=//p' build.sh)/bin"
+          DMG="dist/Sonic-${VERSION}.dmg"
+          keydir=$(mktemp -d) && chmod 700 "$keydir"
+          trap 'rm -f "$keydir/key"; rm -rf "$keydir"' EXIT
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$keydir/key"
+          SIGNATURE=$("$SPARKLE_BIN/sign_update" --ed-key-file "$keydir/key" "$DMG")
+          rm -P "$keydir/key"
+          [[ "$SIGNATURE" == sparkle:edSignature=* ]] || { echo "Sparkle signing failed"; exit 1; }
+          NOTES=$(awk -v v="$VERSION" '
+            $0 ~ "^## " v "([^0-9]|$)" { on=1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md)
+          python3 -I - "dist/appcast.xml" "$VERSION" "$BUILD" "$MIN_SYSTEM" "${{ github.repository }}" "$SIGNATURE" "$NOTES" <<'PY'
+          import re, sys
+          from email.utils import formatdate
+          from html import escape
+
+          def md_inline(text: str) -> str:
+              s = escape(text)
+              s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+              s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
+              s = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", s)
+              return s
+
+          path, version, build, min_system, repo, signature, notes = sys.argv[1:]
+          items = "".join(f"<li>{md_inline(line[2:].strip())}</li>" for line in notes.splitlines() if line.startswith(("- ", "* ")))
+          url = f"https://github.com/{repo}/releases/download/v{version}/Sonic-{version}.dmg"
+          feed = f"""<?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Sonic</title>
+              <item>
+                <title>Sonic {escape(version)}</title>
+                <pubDate>{formatdate(usegmt=True)}</pubDate>
+                <sparkle:version>{escape(build)}</sparkle:version>
+                <sparkle:shortVersionString>{escape(version)}</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>{escape(min_system)}</sparkle:minimumSystemVersion>
+                <description><![CDATA[<ul>{items}</ul>]]></description>
+                <enclosure url="{url}" {signature} type="application/octet-stream"/>
+              </item>
+            </channel>
+          </rss>
+          """
+          open(path, "w", encoding="utf-8").write(feed)
+          PY
+          ls -lh dist/appcast.xml
+
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
-          path: dist/Sonic-*.dmg
+          path: dist/
           if-no-files-found: error
 
   build-windows:
@@ -159,7 +240,11 @@ jobs:
 
           cd release-assets
           ls -lh
-          sha256sum "$DMG_NAME" Sonic-macOS.dmg Sonic-Windows-x64.exe Sonic-Install-Guide.zip > SHA256SUMS.txt
+          FILES=("$DMG_NAME" Sonic-macOS.dmg Sonic-Windows-x64.exe Sonic-Install-Guide.zip)
+          if [ -f appcast.xml ]; then
+            FILES+=(appcast.xml)
+          fi
+          sha256sum "${FILES[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
 

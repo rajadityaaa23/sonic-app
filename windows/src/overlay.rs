@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use windows::core::{w, Result};
+use windows::core::{w, PCWSTR, Result};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
@@ -33,7 +33,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
@@ -41,20 +41,23 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadIconW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
-    TranslateMessage, UpdateLayeredWindow, HWND_TOPMOST, IDI_APPLICATION, MF_CHECKED,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, ULW_ALPHA, WM_APP,
-    WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, HWND_TOPMOST,
+    IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
+    ULW_ALPHA, WM_APP, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::config::AppConfig;
 use crate::lyrics::{self, LyricLine};
 use crate::media::{smtc, LyricsUpdate, MediaSnapshot, TrackInfo};
+use crate::updater;
 
 const WM_APP_MEDIA_UPDATE: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
+const WM_APP_UPDATE_AVAILABLE: u32 = WM_APP + 3;
 
 const TIMER_FRAME: usize = 1;
 const TIMER_IDLE_FADE: usize = 2;
@@ -62,6 +65,7 @@ const TIMER_IDLE_FADE: usize = 2;
 const FRAME_INTERVAL_MS: u32 = 33; // ~30 fps only while actively playing or fading
 const TRAY_ICON_ID: u32 = 1;
 
+const MENU_UPDATE_AVAILABLE: usize = 1000;
 const MENU_TOGGLE_VISIBLE: usize = 1001;
 const MENU_TOGGLE_FULLSCREEN: usize = 1002;
 const MENU_TOGGLE_BACKDROP: usize = 1003;
@@ -136,7 +140,8 @@ struct AppState {
     visible: bool,
     fullscreen: bool,
 
-    // Placement
+    // Placement & DPI
+    dpi_scale: f32,
     win_x: i32,
     win_y: i32,
     win_w: i32,
@@ -155,8 +160,9 @@ struct AppState {
     idle_timer_active: bool,
     last_frame_time: Instant,
 
-    // Incoming worker queue
+    // Incoming worker queue & available update version
     queue: Arc<Mutex<VecDeque<MediaSnapshot>>>,
+    update_available: Arc<Mutex<Option<String>>>,
 
     // Direct2D / DirectWrite / GDI resources
     _d2d_factory: ID2D1Factory,
@@ -175,6 +181,26 @@ struct AppState {
 
 thread_local! {
     static APP_STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    static TASKBAR_CREATED_MSG: RefCell<u32> = const { RefCell::new(0) };
+}
+
+fn log_note(msg: &str) {
+    if let Ok(base) = std::env::var("LOCALAPPDATA") {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(base).join("Sonic");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("sonic.log"))
+        {
+            let _ = writeln!(f, "{msg}");
+        }
+    }
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
@@ -194,7 +220,7 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-fn compute_overlay_rect(pt: POINT, fullscreen: bool) -> (i32, i32, i32, i32) {
+fn compute_overlay_rect(pt: POINT, fullscreen: bool, dpi_scale: f32) -> (i32, i32, i32, i32) {
     unsafe {
         let monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
         let mut mi = MONITORINFO {
@@ -217,13 +243,21 @@ fn compute_overlay_rect(pt: POINT, fullscreen: bool) -> (i32, i32, i32, i32) {
             let h = (full.bottom - full.top).max(300);
             return (full.left, full.top, w, h);
         }
+        let s = dpi_scale.clamp(1.0, 3.0);
         let work_w = (work.right - work.left).max(400);
         let work_h = (work.bottom - work.top).max(300);
 
-        let w = (work_w - 64).clamp(480, 960);
-        let h = (work_h / 5).clamp(176, 232);
+        let min_w = (480.0 * s).round() as i32;
+        let max_w = (960.0 * s).round() as i32;
+        let margin_x = (64.0 * s).round() as i32;
+        let min_h = (176.0 * s).round() as i32;
+        let max_h = (232.0 * s).round() as i32;
+        let margin_bottom = (28.0 * s).round() as i32;
+
+        let w = (work_w - margin_x).min(max_w).max(min_w.min(work_w));
+        let h = (work_h / 5).min(max_h).max(min_h.min(work_h));
         let x = work.left + (work_w - w) / 2;
-        let y = work.bottom - h - 28;
+        let y = work.bottom - h - margin_bottom;
         (x, y, w, h)
     }
 }
@@ -339,7 +373,7 @@ impl AppState {
 
         if snap.artwork_changed {
             self.prev_backdrop = self.current_backdrop.take();
-            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS };
+            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS * self.dpi_scale };
             self.source_artwork = snap.artwork_bgra;
             self.current_backdrop = self.source_artwork.as_ref().map(|(w, h, bgra)| {
                 let (rw, rh, rounded) =
@@ -465,10 +499,28 @@ impl AppState {
         self.sync_timers_with_state();
     }
 
+    unsafe fn update_dpi_scale(&mut self, new_dpi: u32) {
+        let new_scale = (new_dpi.max(96) as f32 / 96.0).clamp(1.0, 3.0);
+        if (new_scale - self.dpi_scale).abs() < 0.01 {
+            return;
+        }
+        self.dpi_scale = new_scale;
+        if let Ok(fmt) = create_text_format(&self._dwrite_factory, 26.0 * new_scale, DWRITE_FONT_WEIGHT_BOLD) {
+            self.fmt_active = fmt;
+        }
+        if let Ok(fmt) = create_text_format(&self._dwrite_factory, 16.5 * new_scale, DWRITE_FONT_WEIGHT_MEDIUM) {
+            self.fmt_side = fmt;
+        }
+        if let Ok(fmt) = create_text_format(&self._dwrite_factory, 12.0 * new_scale, DWRITE_FONT_WEIGHT_SEMI_BOLD) {
+            self.fmt_meta = fmt;
+        }
+        self.reset_position();
+    }
+
     unsafe fn reset_position(&mut self) {
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
-        let (x, y, w, h) = compute_overlay_rect(cursor, self.fullscreen);
+        let (x, y, w, h) = compute_overlay_rect(cursor, self.fullscreen, self.dpi_scale);
 
         let size_changed = w != self.win_w || h != self.win_h;
         if size_changed {
@@ -487,7 +539,7 @@ impl AppState {
         self.win_h = h;
 
         if size_changed {
-            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS };
+            let radius = if self.fullscreen { 0.0 } else { CARD_RADIUS * self.dpi_scale };
             self.prev_backdrop = None;
             self.backdrop_fade = 1.0;
             self.current_backdrop = self.source_artwork.as_ref().map(|(sw, sh, bgra)| {
@@ -538,7 +590,7 @@ impl AppState {
             let (card_rect, radius) = if self.fullscreen {
                 (rect_f(0.0, 0.0, w, h), 0.0)
             } else {
-                (rect_f(1.0, 1.0, w - 1.0, h - 1.0), CARD_RADIUS)
+                (rect_f(1.0, 1.0, w - 1.0, h - 1.0), CARD_RADIUS * self.dpi_scale)
             };
             let rounded = D2D1_ROUNDED_RECT {
                 rect: card_rect,
@@ -694,7 +746,8 @@ impl AppState {
     }
 
     unsafe fn render_text(&self, w: f32, h: f32, alpha: f32) {
-        let pad_x = 34.0;
+        let s = self.dpi_scale;
+        let pad_x = 34.0 * s;
 
         let Ok(brush_white) = self
             .rt
@@ -726,7 +779,7 @@ impl AppState {
             self.rt.DrawText(
                 &meta_w,
                 &self.fmt_meta,
-                &rect_f(pad_x, 12.0, w - pad_x, 34.0),
+                &rect_f(pad_x, 12.0 * s, w - pad_x, 34.0 * s),
                 &brush_meta,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
@@ -737,10 +790,10 @@ impl AppState {
                 &title_w,
                 &self.fmt_active,
                 &rect_f(
-                    title_rect.left + 1.5,
-                    title_rect.top + 1.5,
-                    title_rect.right + 1.5,
-                    title_rect.bottom + 1.5,
+                    title_rect.left + 1.5 * s,
+                    title_rect.top + 1.5 * s,
+                    title_rect.right + 1.5 * s,
+                    title_rect.bottom + 1.5 * s,
                 ),
                 &brush_shadow,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -758,7 +811,7 @@ impl AppState {
             self.rt.DrawText(
                 &sub_w,
                 &self.fmt_side,
-                &rect_f(pad_x, h * 0.62, w - pad_x, h - 18.0),
+                &rect_f(pad_x, h * 0.62, w - pad_x, h - 18.0 * s),
                 &brush_dim,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
@@ -779,7 +832,7 @@ impl AppState {
         self.rt.DrawText(
             &meta_w,
             &self.fmt_meta,
-            &rect_f(pad_x, 12.0, w - pad_x, 34.0),
+            &rect_f(pad_x, 12.0 * s, w - pad_x, 34.0 * s),
             &brush_meta,
             D2D1_DRAW_TEXT_OPTIONS_CLIP,
             DWRITE_MEASURING_MODE_NATURAL,
@@ -793,10 +846,10 @@ impl AppState {
                 &title_w,
                 &self.fmt_active,
                 &rect_f(
-                    title_rect.left + 1.5,
-                    title_rect.top + 1.5,
-                    title_rect.right + 1.5,
-                    title_rect.bottom + 1.5,
+                    title_rect.left + 1.5 * s,
+                    title_rect.top + 1.5 * s,
+                    title_rect.right + 1.5 * s,
+                    title_rect.bottom + 1.5 * s,
                 ),
                 &brush_shadow,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -821,7 +874,7 @@ impl AppState {
                 self.rt.DrawText(
                     &sub_w,
                     &self.fmt_side,
-                    &rect_f(pad_x, h * 0.64, w - pad_x, h - 18.0),
+                    &rect_f(pad_x, h * 0.64, w - pad_x, h - 18.0 * s),
                     &brush_dim,
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     DWRITE_MEASURING_MODE_NATURAL,
@@ -848,7 +901,7 @@ impl AppState {
             self.rt.DrawText(
                 &pw,
                 &self.fmt_side,
-                &rect_f(pad_x, 38.0, w - pad_x, h * 0.38),
+                &rect_f(pad_x, 38.0 * s, w - pad_x, h * 0.38),
                 &brush_dim,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
@@ -862,10 +915,10 @@ impl AppState {
                 &cw,
                 &self.fmt_active,
                 &rect_f(
-                    cur_rect.left + 1.5,
-                    cur_rect.top + 1.5,
-                    cur_rect.right + 1.5,
-                    cur_rect.bottom + 1.5,
+                    cur_rect.left + 1.5 * s,
+                    cur_rect.top + 1.5 * s,
+                    cur_rect.right + 1.5 * s,
+                    cur_rect.bottom + 1.5 * s,
                 ),
                 &brush_shadow,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -886,7 +939,7 @@ impl AppState {
             self.rt.DrawText(
                 &nw,
                 &self.fmt_side,
-                &rect_f(pad_x, h * 0.68, w - pad_x, h - 14.0),
+                &rect_f(pad_x, h * 0.68, w - pad_x, h - 14.0 * s),
                 &brush_dim,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
@@ -928,7 +981,9 @@ unsafe fn add_tray_icon(hwnd: HWND) {
     let tip: Vec<u16> = "Sonic — Synced Lyrics".encode_utf16().collect();
     let copy_len = tip.len().min(nid.szTip.len() - 1);
     nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
-    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+        log_note("warning: Shell_NotifyIconW(NIM_ADD) returned FALSE");
+    }
 }
 
 unsafe fn remove_tray_icon(hwnd: HWND) {
@@ -941,10 +996,22 @@ unsafe fn remove_tray_icon(hwnd: HWND) {
     let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
 }
 
-unsafe fn show_tray_menu(hwnd: HWND, visible: bool, fullscreen: bool, backdrop_on: bool) {
+unsafe fn show_tray_menu(
+    hwnd: HWND,
+    visible: bool,
+    fullscreen: bool,
+    backdrop_on: bool,
+    update_version: Option<&str>,
+) {
     let Ok(menu) = CreatePopupMenu() else {
         return;
     };
+
+    if let Some(ver) = update_version {
+        let label = to_wide_null(&format!("Update to Sonic {ver}…"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_UPDATE_AVAILABLE, PCWSTR(label.as_ptr()));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    }
 
     let vis_label = if visible {
         w!("Hide Overlay")
@@ -981,6 +1048,12 @@ unsafe fn show_tray_menu(hwnd: HWND, visible: bool, fullscreen: bool, backdrop_o
 
 extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
+        let taskbar_msg = TASKBAR_CREATED_MSG.with(|c| *c.borrow());
+        if taskbar_msg != 0 && msg == taskbar_msg {
+            add_tray_icon(hwnd);
+            return LRESULT(0);
+        }
+
         match msg {
             WM_APP_MEDIA_UPDATE => {
                 APP_STATE.with(|cell| {
@@ -992,6 +1065,24 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         for snap in drained {
                             state.apply_snapshot(snap);
                         }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_APP_UPDATE_AVAILABLE => LRESULT(0),
+            WM_DPICHANGED => {
+                let new_dpi = (wparam.0 & 0xFFFF) as u32;
+                APP_STATE.with(|cell| {
+                    if let Some(state) = cell.borrow_mut().as_mut() {
+                        state.update_dpi_scale(new_dpi);
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_DISPLAYCHANGE => {
+                APP_STATE.with(|cell| {
+                    if let Some(state) = cell.borrow_mut().as_mut() {
+                        state.reset_position();
                     }
                 });
                 LRESULT(0)
@@ -1036,19 +1127,25 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                     });
                 } else if evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU {
-                    let (vis, fs, bg) = APP_STATE.with(|cell| {
+                    let (vis, fs, bg, upd) = APP_STATE.with(|cell| {
                         cell.borrow()
                             .as_ref()
-                            .map(|s| (s.visible, s.fullscreen, s.config.album_backdrop))
-                            .unwrap_or((true, false, true))
+                            .map(|s| {
+                                let ver = s.update_available.lock().ok().and_then(|g| g.clone());
+                                (s.visible, s.fullscreen, s.config.album_backdrop, ver)
+                            })
+                            .unwrap_or((true, false, true, None))
                     });
-                    show_tray_menu(hwnd, vis, fs, bg);
+                    show_tray_menu(hwnd, vis, fs, bg, upd.as_deref());
                 }
                 LRESULT(0)
             }
             WM_COMMAND => {
                 let cmd = wparam.0 & 0xFFFF;
                 match cmd {
+                    MENU_UPDATE_AVAILABLE => {
+                        updater::check::open_url(updater::RELEASES_LATEST_URL);
+                    }
                     MENU_TOGGLE_VISIBLE => {
                         APP_STATE.with(|cell| {
                             if let Some(state) = cell.borrow_mut().as_mut() {
@@ -1075,6 +1172,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         APP_STATE.with(|cell| {
                             if let Some(state) = cell.borrow_mut().as_mut() {
                                 state.fullscreen = !state.fullscreen;
+                                state.config.ambient_mode_fullscreen = state.fullscreen;
+                                state.config.save();
                                 state.reset_position();
                             }
                         });
@@ -1083,6 +1182,7 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         APP_STATE.with(|cell| {
                             if let Some(state) = cell.borrow_mut().as_mut() {
                                 state.config.album_backdrop = !state.config.album_backdrop;
+                                state.config.save();
                                 if state.visible {
                                     state.render();
                                 }
@@ -1136,7 +1236,13 @@ pub fn run_overlay() -> Result<()> {
         };
         RegisterClassW(&wc);
 
-        let (x, y, w, h) = compute_overlay_rect(POINT { x: 0, y: 0 }, false);
+        let taskbar_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+        TASKBAR_CREATED_MSG.with(|c| *c.borrow_mut() = taskbar_msg);
+
+        let config = AppConfig::load();
+        let initial_fullscreen = config.ambient_mode_fullscreen;
+
+        let (x, y, w, h) = compute_overlay_rect(POINT { x: 0, y: 0 }, initial_fullscreen, 1.0);
         let ex_style = WS_EX_LAYERED
             | WS_EX_TRANSPARENT
             | WS_EX_TOPMOST
@@ -1157,6 +1263,9 @@ pub fn run_overlay() -> Result<()> {
             hinstance,
             None,
         )?;
+        let win_dpi = GetDpiForWindow(hwnd);
+        let dpi_scale = (win_dpi.max(96) as f32 / 96.0).clamp(1.0, 3.0);
+        let (x, y, w, h) = compute_overlay_rect(POINT { x: 0, y: 0 }, initial_fullscreen, dpi_scale);
         let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
 
         // Initialize Direct2D & DirectWrite
@@ -1181,19 +1290,20 @@ pub fn run_overlay() -> Result<()> {
         let surface = DibSurface::new(screen_dc, w, h)?;
         let _ = ReleaseDC(None, screen_dc);
 
-        let fmt_active = create_text_format(&dwrite_factory, 26.0, DWRITE_FONT_WEIGHT_BOLD)?;
-        let fmt_side = create_text_format(&dwrite_factory, 16.5, DWRITE_FONT_WEIGHT_MEDIUM)?;
-        let fmt_meta = create_text_format(&dwrite_factory, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+        let fmt_active = create_text_format(&dwrite_factory, 26.0 * dpi_scale, DWRITE_FONT_WEIGHT_BOLD)?;
+        let fmt_side = create_text_format(&dwrite_factory, 16.5 * dpi_scale, DWRITE_FONT_WEIGHT_MEDIUM)?;
+        let fmt_meta = create_text_format(&dwrite_factory, 12.0 * dpi_scale, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
 
-        let config = AppConfig::default();
         let blur_radius = config.backdrop_blur_radius;
         let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let update_available = Arc::new(Mutex::new(None));
 
         let state = AppState {
             hwnd,
             config,
             visible: true,
-            fullscreen: false,
+            fullscreen: initial_fullscreen,
+            dpi_scale,
             win_x: x,
             win_y: y,
             win_w: w,
@@ -1208,6 +1318,7 @@ pub fn run_overlay() -> Result<()> {
             idle_timer_active: false,
             last_frame_time: Instant::now(),
             queue: Arc::clone(&queue),
+            update_available: Arc::clone(&update_available),
             _d2d_factory: d2d_factory,
             _dwrite_factory: dwrite_factory,
             rt,
@@ -1225,6 +1336,11 @@ pub fn run_overlay() -> Result<()> {
         });
 
         add_tray_icon(hwnd);
+        updater::check::spawn_update_check(
+            hwnd.0 as isize,
+            WM_APP_UPDATE_AVAILABLE,
+            update_available,
+        );
 
         // Briefly show a ready card on launch so the user immediately knows Sonic is running
         // even before Spotify, Apple Music, or a browser starts playing.

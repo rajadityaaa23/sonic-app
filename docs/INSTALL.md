@@ -108,6 +108,8 @@ cargo build --release --target x86_64-pc-windows-msvc
 
 - **macOS says the app is damaged or cannot be opened:** Run `xattr -cr /Applications/Sonic.app` in Terminal and open it again.
 - **No lyrics appearing:** Make sure a song is actively playing in Spotify or Apple Music (macOS) or any SMTC-compatible media player (Windows). Check Automation permissions on macOS.
+- **Windows startup / missing runtime:** `Sonic-Windows-x64.exe` statically links the MSVC C runtime, so no separate Visual C++ Redistributable is needed. On launch (or when clicking the system tray icon with no music playing), Sonic briefly shows a **SONIC • READY** card. If startup fails, Sonic displays an error popup and writes details to `%LOCALAPPDATA%\Sonic\sonic.log`.
+- **Windows settings & updates:** Preferences (`config.json`) are stored in `%LOCALAPPDATA%\Sonic\`. Right-click the Sonic tray icon to toggle modes or open an available update when a newer GitHub Release is published.
 - **Check file integrity:** Compare your download's SHA-256 hash against `SHA256SUMS.txt` on the GitHub Release page:
   - macOS: `shasum -a 256 Sonic-<version>.dmg`
   - Windows (PowerShell): `Get-FileHash Sonic-Windows-x64.exe -Algorithm SHA256`

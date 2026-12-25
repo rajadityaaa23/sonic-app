@@ -4,6 +4,7 @@ pub mod lyrics;
 pub mod media;
 #[cfg(windows)]
 pub mod overlay;
+pub mod updater;
 
 /// Runs deterministic unit self-checks for CI and release verification (`sonic.exe --self-check`).
 pub fn run_self_check() -> Result<(), String> {

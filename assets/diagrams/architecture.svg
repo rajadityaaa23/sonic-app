@@ -183,5 +183,5 @@
   <text x="256" y="690" class="leg">data, on change</text>
   <line x1="390" y1="686" x2="426" y2="686" stroke="#FFB36B" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr)"/>
   <text x="436" y="690" class="leg">control or on demand</text>
-  <text x="1160" y="690" class="leg" text-anchor="end">Sources/ · 65 Swift files</text>
+  <text x="1160" y="690" class="leg" text-anchor="end">Sources/ · 83 Swift files</text>
 </svg>
